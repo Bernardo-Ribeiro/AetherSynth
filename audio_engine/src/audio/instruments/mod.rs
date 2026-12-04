@@ -42,12 +42,28 @@ impl InstrumentId {
     }
 
     pub fn from_str(s: &str) -> Self {
-        match s.to_lowercase().trim() {
-            "ambient_pad" | "pad" | "ambient" => Self::AmbientPad,
-            "electric_piano" | "rhodes" | "epiano" | "piano" => Self::ElectricPiano,
-            "synth_bass" | "bass" => Self::SynthBass,
-            "pluck" | "guitar" | "ambient_guitar" | "strings" => Self::Pluck,
-            _ => Self::ClassicSynth,
+        let t = s.trim();
+        if t.eq_ignore_ascii_case("ambient_pad")
+            || t.eq_ignore_ascii_case("pad")
+            || t.eq_ignore_ascii_case("ambient")
+        {
+            Self::AmbientPad
+        } else if t.eq_ignore_ascii_case("electric_piano")
+            || t.eq_ignore_ascii_case("rhodes")
+            || t.eq_ignore_ascii_case("epiano")
+            || t.eq_ignore_ascii_case("piano")
+        {
+            Self::ElectricPiano
+        } else if t.eq_ignore_ascii_case("synth_bass") || t.eq_ignore_ascii_case("bass") {
+            Self::SynthBass
+        } else if t.eq_ignore_ascii_case("pluck")
+            || t.eq_ignore_ascii_case("guitar")
+            || t.eq_ignore_ascii_case("ambient_guitar")
+            || t.eq_ignore_ascii_case("strings")
+        {
+            Self::Pluck
+        } else {
+            Self::ClassicSynth
         }
     }
 
@@ -92,19 +108,14 @@ impl InstrumentId {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 #[repr(u8)]
 pub enum Waveform {
     Sine = 0,
+    #[default]
     Saw = 1,
     Square = 2,
     Triangle = 3,
-}
-
-impl Default for Waveform {
-    fn default() -> Self {
-        Waveform::Saw
-    }
 }
 
 impl Waveform {
@@ -126,12 +137,17 @@ impl Waveform {
     }
 
     pub fn from_str(s: &str) -> Self {
-        match s.to_lowercase().as_str() {
-            "sine" => Waveform::Sine,
-            "saw" | "sawtooth" => Waveform::Saw,
-            "square" => Waveform::Square,
-            "triangle" | "tri" => Waveform::Triangle,
-            _ => Waveform::Saw,
+        let t = s.trim();
+        if t.eq_ignore_ascii_case("sine") {
+            Waveform::Sine
+        } else if t.eq_ignore_ascii_case("saw") || t.eq_ignore_ascii_case("sawtooth") {
+            Waveform::Saw
+        } else if t.eq_ignore_ascii_case("square") {
+            Waveform::Square
+        } else if t.eq_ignore_ascii_case("triangle") || t.eq_ignore_ascii_case("tri") {
+            Waveform::Triangle
+        } else {
+            Waveform::Saw
         }
     }
 

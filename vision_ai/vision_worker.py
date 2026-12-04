@@ -165,6 +165,11 @@ def run_worker():
 
     ctrl_sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     ctrl_sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    if hasattr(socket, "SIO_UDP_CONNRESET"):
+        try:
+            ctrl_sock.ioctl(socket.SIO_UDP_CONNRESET, False)
+        except OSError:
+            pass
     ctrl_sock.bind(("127.0.0.1", ctrl_port))
     ctrl_sock.setblocking(False)
 
@@ -317,9 +322,16 @@ def run_worker():
     def process_control_commands():
         nonlocal screen, right_mode, free_play, scale_idx, running
         nonlocal cal_selected_cls, cal_recording, cal_rec_count, cal_status
-        try:
-            while True:
+        while True:
+            try:
                 data, _ = ctrl_sock.recvfrom(4096)
+            except BlockingIOError:
+                break
+            except ConnectionResetError:
+                continue
+            except OSError:
+                break
+            try:
                 msg = json.loads(data.decode("utf-8"))
                 cmd = msg.get("cmd", "")
                 if cmd == "set_screen":
@@ -393,10 +405,8 @@ def run_worker():
                     cal_status = f"Modelo padrao restaurado ({acc * 100:.1f}%)."
                 elif cmd == "shutdown":
                     running = False
-        except BlockingIOError:
-            pass
-        except Exception as exc:
-            print(f"[VisionWorker] Erro comando controle: {exc}")
+            except Exception as exc:
+                print(f"[VisionWorker] Erro comando controle: {exc}")
 
     def build_vision_packet(
         now: float,

@@ -13,6 +13,13 @@ class AudioEngineClient:
         self.addr = (host, port)
         self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         self.sock.setblocking(False)
+        # On Windows (Winsock), an ICMP Port Unreachable from a prior sendto()
+        # causes recvfrom() on an unconnected UDP socket to raise WSAECONNRESET (10054).
+        if hasattr(socket, "SIO_UDP_CONNRESET"):
+            try:
+                self.sock.ioctl(socket.SIO_UDP_CONNRESET, False)
+            except OSError:
+                pass
         self._last_pong: Optional[float] = None
         self.engine_state: Dict = {
             "loop_state": "idle",
@@ -106,19 +113,23 @@ class AudioEngineClient:
 
     def poll_status(self, timeout: float = 4.0) -> Dict:
         """Drena pacotes pong recebidos e atualiza telemetria local do looper."""
-        try:
-            while True:
+        while True:
+            try:
                 data, addr = self.sock.recvfrom(2048)
-                if addr == self.addr and b"pong" in data:
-                    self._last_pong = time.monotonic()
-                    try:
-                        parsed = json.loads(data.decode("utf-8"))
-                        if isinstance(parsed, dict):
-                            self.engine_state.update(parsed)
-                    except Exception:
-                        pass
-        except BlockingIOError:
-            pass
+            except BlockingIOError:
+                break
+            except ConnectionResetError:
+                continue
+            except OSError:
+                break
+            if addr == self.addr and b"pong" in data:
+                self._last_pong = time.monotonic()
+                try:
+                    parsed = json.loads(data.decode("utf-8"))
+                    if isinstance(parsed, dict):
+                        self.engine_state.update(parsed)
+                except Exception:
+                    pass
         return self.engine_state
 
     def is_online(self, timeout: float = 4.0) -> bool:

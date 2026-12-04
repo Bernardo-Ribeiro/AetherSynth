@@ -1,3 +1,4 @@
+use std::fmt::Write as _;
 use std::net::UdpSocket;
 use std::sync::atomic::Ordering;
 use std::sync::{mpsc, Arc, Mutex};
@@ -66,7 +67,7 @@ fn build_low_latency_stream(
         cfg.buffer_size = buf_size;
 
         if label == "Default" {
-            let mut proc = proc_opt.take().unwrap();
+            let mut proc = proc_opt.take().ok_or("processador de audio indisponivel")?;
             let stream = match sample_format {
                 cpal::SampleFormat::F32 => device.build_output_stream(
                     &cfg,
@@ -90,7 +91,7 @@ fn build_low_latency_stream(
             };
             return Ok((stream, label.to_string()));
         } else {
-            let proc = proc_opt.take().unwrap();
+            let proc = proc_opt.take().ok_or("processador de audio indisponivel")?;
             let shared_fallback = Arc::new(Mutex::new(Some(proc)));
             let slot_cb = Arc::clone(&shared_fallback);
 
@@ -137,7 +138,10 @@ fn build_low_latency_stream(
             match res {
                 Ok(stream) => return Ok((stream, label.to_string())),
                 Err(_) => {
-                    proc_opt = shared_fallback.lock().unwrap().take();
+                    proc_opt = shared_fallback
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .take();
                 }
             }
         }
@@ -149,8 +153,21 @@ fn build_low_latency_stream(
 fn spawn_headless_tick(mut processor: AudioProcessor) {
     std::thread::spawn(move || {
         let mut buf = [0.0_f32; 256 * 2];
+        let mut last = Instant::now();
+        let mut accum_frames: f64 = 0.0;
         loop {
-            processor.render_f32(&mut buf, 2);
+            let now = Instant::now();
+            let dt = now.duration_since(last).as_secs_f64();
+            last = now;
+            // Accumulate elapsed real-time frames so headless mode keeps 48 kHz tempo
+            // even on Windows where sleep granularity defaults to ~15.6 ms.
+            accum_frames += dt * 48_000.0;
+            let mut blocks = ((accum_frames / 256.0) as usize).clamp(1, 8);
+            accum_frames = (accum_frames - (blocks * 256) as f64).max(0.0);
+            while blocks > 0 {
+                processor.render_f32(&mut buf, 2);
+                blocks -= 1;
+            }
             std::thread::sleep(Duration::from_micros(5333));
         }
     });
@@ -233,6 +250,7 @@ pub fn start_audio_and_udp(
 
     std::thread::spawn(move || {
         let mut buf = vec![0u8; 16384];
+        let mut pong_buf = String::with_capacity(192);
         loop {
             match socket.recv_from(&mut buf) {
                 Ok((size, src)) => {
@@ -357,7 +375,7 @@ pub fn start_audio_and_udp(
                             }
                             AudioCommand::VisionState(packet) => {
                                 if let Ok(mut guard) = vis_udp.lock() {
-                                    guard.latest = packet;
+                                    guard.latest = *packet;
                                     guard.last_received = Some(Instant::now());
                                 }
                             }
@@ -369,11 +387,13 @@ pub fn start_audio_and_udp(
                                 let loop_len = SharedTelemetry::load_f32(&tel_udp.loop_len_bits);
                                 let root = tel_udp.active_chord_root.load(Ordering::Relaxed);
                                 let qual = tel_udp.active_chord_quality.load(Ordering::Relaxed);
-                                let resp = format!(
+                                pong_buf.clear();
+                                let _ = write!(
+                                    &mut pong_buf,
                                     "{{\"status\":\"pong\",\"loop_state\":\"{}\",\"bpm\":{:.2},\"beat_pos\":{:.3},\"loop_len_beats\":{:.2},\"active_chord_root\":{},\"active_chord_quality\":{}}}",
                                     lstate, bpm, beat_pos, loop_len, root, qual
                                 );
-                                let _ = socket.send_to(resp.as_bytes(), src);
+                                let _ = socket.send_to(pong_buf.as_bytes(), src);
                             }
                         },
                         Err(e) => {

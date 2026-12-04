@@ -115,6 +115,18 @@ impl Default for PlayerProfile {
     }
 }
 
+#[derive(Debug, Clone, Copy)]
+pub struct LessonCompletion<'a> {
+    pub lesson_id: &'a str,
+    pub lesson_title: &'a str,
+    pub score: u32,
+    pub accuracy: u32,
+    pub max_streak: u32,
+    pub chords_hit: u32,
+    pub hit_minor: bool,
+    pub hit_accidental: bool,
+}
+
 #[derive(Debug, Clone)]
 pub struct LessonRewardSummary {
     pub lesson_id: String,
@@ -180,15 +192,18 @@ impl PlayerProfile {
 
     pub fn record_lesson_completion(
         &mut self,
-        lesson_id: &str,
-        lesson_title: &str,
-        score: u32,
-        accuracy: u32,
-        max_streak: u32,
-        chords_hit: u32,
-        hit_minor: bool,
-        hit_accidental: bool,
+        completion: LessonCompletion<'_>,
     ) -> LessonRewardSummary {
+        let LessonCompletion {
+            lesson_id,
+            lesson_title,
+            score,
+            accuracy,
+            max_streak,
+            chords_hit,
+            hit_minor,
+            hit_accidental,
+        } = completion;
         let prev_level = self.level();
         self.total_chords_hit = self.total_chords_hit.saturating_add(chords_hit);
         self.best_streak = self.best_streak.max(max_streak);
@@ -352,10 +367,18 @@ impl ProfileStore {
 
     pub fn save(&self) {
         if let Some(parent) = self.path.parent() {
-            let _ = std::fs::create_dir_all(parent);
+            if let Err(e) = std::fs::create_dir_all(parent) {
+                eprintln!("Falha ao criar diretorio do perfil {:?}: {}", parent, e);
+                return;
+            }
         }
-        if let Ok(json) = serde_json::to_string_pretty(&self.profile) {
-            let _ = std::fs::write(&self.path, json);
+        match serde_json::to_string_pretty(&self.profile) {
+            Ok(json) => {
+                if let Err(e) = std::fs::write(&self.path, json) {
+                    eprintln!("Falha ao salvar perfil {:?}: {}", self.path, e);
+                }
+            }
+            Err(e) => eprintln!("Falha ao serializar perfil: {}", e),
         }
     }
 }
@@ -372,16 +395,16 @@ mod tests {
         let mut store = ProfileStore::load_from(tmp.clone());
         assert_eq!(store.profile.level(), 1);
 
-        let rew = store.profile.record_lesson_completion(
-            "ch1_l1",
-            "Primeiros 3 Acordes",
-            850,
-            96,
-            6,
-            6,
-            true,
-            false,
-        );
+        let rew = store.profile.record_lesson_completion(LessonCompletion {
+            lesson_id: "ch1_l1",
+            lesson_title: "Primeiros 3 Acordes",
+            score: 850,
+            accuracy: 96,
+            max_streak: 6,
+            chords_hit: 6,
+            hit_minor: true,
+            hit_accidental: false,
+        });
         assert_eq!(rew.rank, "S");
         assert_eq!(rew.stars, 3);
         assert!(rew.new_achievements.contains(&AchievementId::FirstChord));

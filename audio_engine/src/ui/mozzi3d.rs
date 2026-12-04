@@ -166,28 +166,29 @@ fn mood_switch_pop(ctx: &Context, rect: Rect, mood: MozziMood, time_sec: f32) ->
     1.0 - 0.07 * inv * inv + 0.04 * (u * PI).sin() * inv
 }
 
-/// Renders a rotated, squashed/stretched textured quad anchored at bottom-center pivot (feet).
-fn paint_transformed_sprite(
-    painter: &Painter,
-    tex: &TextureHandle,
+#[derive(Clone, Copy)]
+struct SpriteTransform {
     pivot: Pos2,
     base_size: f32,
     scale_x: f32,
     scale_y: f32,
     angle_rad: f32,
     tint: Color32,
-) {
-    let half_w = base_size * 0.5 * scale_x;
-    let h = base_size * scale_y;
+}
+
+/// Renders a rotated, squashed/stretched textured quad anchored at bottom-center pivot (feet).
+fn paint_transformed_sprite(painter: &Painter, tex: &TextureHandle, xf: SpriteTransform) {
+    let half_w = xf.base_size * 0.5 * xf.scale_x;
+    let h = xf.base_size * xf.scale_y;
     // Anchor at 94% down the 512x512 sprite canvas (where Mozzi's shoes sit)
     let top_y = -h * 0.94;
     let bot_y = h * 0.06;
 
-    let (sin_a, cos_a) = angle_rad.sin_cos();
+    let (sin_a, cos_a) = xf.angle_rad.sin_cos();
     let xform = |lx: f32, ly: f32| -> Pos2 {
         Pos2::new(
-            pivot.x + lx * cos_a - ly * sin_a,
-            pivot.y + lx * sin_a + ly * cos_a,
+            xf.pivot.x + lx * cos_a - ly * sin_a,
+            xf.pivot.y + lx * sin_a + ly * cos_a,
         )
     };
 
@@ -200,22 +201,22 @@ fn paint_transformed_sprite(
     mesh.vertices.push(Vertex {
         pos: p_tl,
         uv: Pos2::new(0.0, 0.0),
-        color: tint,
+        color: xf.tint,
     });
     mesh.vertices.push(Vertex {
         pos: p_tr,
         uv: Pos2::new(1.0, 0.0),
-        color: tint,
+        color: xf.tint,
     });
     mesh.vertices.push(Vertex {
         pos: p_br,
         uv: Pos2::new(1.0, 1.0),
-        color: tint,
+        color: xf.tint,
     });
     mesh.vertices.push(Vertex {
         pos: p_bl,
         uv: Pos2::new(0.0, 1.0),
-        color: tint,
+        color: xf.tint,
     });
     mesh.add_triangle(0, 1, 2);
     mesh.add_triangle(0, 2, 3);
@@ -366,12 +367,14 @@ pub fn paint_mozzi_3d(
     paint_transformed_sprite(
         painter,
         tex,
-        feet_pivot,
-        sprite_size,
-        scale_x,
-        scale_y,
-        sway_rad,
-        Color32::WHITE,
+        SpriteTransform {
+            pivot: feet_pivot,
+            base_size: sprite_size,
+            scale_x,
+            scale_y,
+            angle_rad: sway_rad,
+            tint: Color32::WHITE,
+        },
     );
 
     // 3. Floating Holographic Vector Musical Notes when conducting, vibing, or celebrating

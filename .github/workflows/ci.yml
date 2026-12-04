@@ -17,7 +17,7 @@ jobs:
     runs-on: ${{ matrix.os }}
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Install Linux audio & graphics dev libraries
         if: runner.os == 'Linux'
@@ -27,6 +27,12 @@ jobs:
 
       - name: Install Rust stable toolchain
         uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+
+      - name: Run Rust Clippy lints
+        working-directory: audio_engine
+        run: cargo clippy --all-targets -- -D warnings
 
       - name: Run Rust DSP unit tests
         working-directory: audio_engine
@@ -37,7 +43,7 @@ jobs:
         run: cargo build --release
 
       - name: Set up Python 3.11
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v7
         with:
           python-version: "3.11"
 

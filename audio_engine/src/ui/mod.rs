@@ -16,7 +16,9 @@ use crate::audio::instruments::{InstrumentId, Waveform};
 use crate::audio::telemetry::{SharedTelemetry, SCOPE_LEN};
 use crate::audio::EngineEvent;
 use crate::audio_runtime::RuntimeHandles;
-use crate::game::profile::{AchievementId, LessonRewardSummary, PlayerProfile, ProfileStore};
+use crate::game::profile::{
+    AchievementId, LessonCompletion, LessonRewardSummary, PlayerProfile, ProfileStore,
+};
 use crate::protocol::{VisionControlCmd, VisionStatePacket};
 use camera_feed::CameraTextureFeed;
 
@@ -122,7 +124,7 @@ struct AuditionRelease {
 
 struct AetherSynthApp {
     handles: RuntimeHandles,
-    ctrl_sock: UdpSocket,
+    ctrl_sock: Option<UdpSocket>,
     vision_ctrl_addr: String,
     camera_feed: CameraTextureFeed,
     profile_store: ProfileStore,
@@ -143,8 +145,18 @@ struct AetherSynthApp {
 
 impl AetherSynthApp {
     fn new(handles: RuntimeHandles, vision_ctrl_addr: String) -> Self {
-        let ctrl_sock = UdpSocket::bind("127.0.0.1:0").expect("bind ephemeral UDP ctrl socket");
-        let _ = ctrl_sock.set_nonblocking(true);
+        let ctrl_sock = match UdpSocket::bind("127.0.0.1:0") {
+            Ok(sock) => {
+                if let Err(e) = sock.set_nonblocking(true) {
+                    eprintln!("Falha ao configurar socket UDP de controle: {}", e);
+                }
+                Some(sock)
+            }
+            Err(e) => {
+                eprintln!("Falha ao abrir socket UDP de controle: {}", e);
+                None
+            }
+        };
         let profile_store = ProfileStore::load_default();
         let player_name_draft = profile_store.profile.player_name.clone();
         let now = Instant::now();
@@ -178,8 +190,10 @@ impl AetherSynthApp {
     }
 
     fn send_vision_cmd(&self, cmd: &VisionControlCmd) {
-        if let Ok(json) = serde_json::to_vec(cmd) {
-            let _ = self.ctrl_sock.send_to(&json, &self.vision_ctrl_addr);
+        if let Some(sock) = &self.ctrl_sock {
+            if let Ok(json) = serde_json::to_vec(cmd) {
+                let _ = sock.send_to(&json, &self.vision_ctrl_addr);
+            }
         }
     }
 
@@ -208,26 +222,30 @@ impl AetherSynthApp {
         if vision.training.completion_seq > self.last_completion_seq {
             self.last_completion_seq = vision.training.completion_seq;
             let tr = &vision.training;
-            let rew = self.profile_store.profile.record_lesson_completion(
-                &tr.lesson_id,
-                &tr.lesson_title,
-                tr.score.max(0) as u32,
-                tr.accuracy.max(0) as u32,
-                tr.max_streak.max(0) as u32,
-                tr.chords_hit.max(0) as u32,
-                tr.hit_minor,
-                tr.hit_accidental,
-            );
+            let rew = self.profile_store.profile.record_lesson_completion(LessonCompletion {
+                lesson_id: &tr.lesson_id,
+                lesson_title: &tr.lesson_title,
+                score: tr.score.max(0) as u32,
+                accuracy: tr.accuracy.max(0) as u32,
+                max_streak: tr.max_streak.max(0) as u32,
+                chords_hit: tr.chords_hit.max(0) as u32,
+                hit_minor: tr.hit_minor,
+                hit_accidental: tr.hit_accidental,
+            });
             self.profile_store.save();
             self.active_reward = Some(rew);
         }
 
         let tel = &self.handles.telemetry;
         let loop_state = tel.loop_state.load(Ordering::Relaxed);
-        if self.prev_loop_state == 1 && loop_state == 2 {
-            if self.profile_store.profile.unlock_achievement(AchievementId::LoopMaster) {
-                self.profile_store.save();
-            }
+        if self.prev_loop_state == 1
+            && loop_state == 2
+            && self
+                .profile_store
+                .profile
+                .unlock_achievement(AchievementId::LoopMaster)
+        {
+            self.profile_store.save();
         }
         self.prev_loop_state = loop_state;
 

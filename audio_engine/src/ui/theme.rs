@@ -600,6 +600,10 @@ pub fn paint_btn_icon(painter: &egui::Painter, center: Pos2, icon: BtnIcon, colo
 }
 
 /// J.A.R.V.I.S. Chamfered Holographic Button (45° cut corners, live corner ticks, scan highlight)
+#[expect(
+    clippy::too_many_arguments,
+    reason = "immediate-mode egui button helper called across all UI screens"
+)]
 pub fn hud_button(
     ui: &mut Ui,
     id_salt: &str,

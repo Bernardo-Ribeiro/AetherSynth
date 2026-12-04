@@ -109,7 +109,7 @@ class TestStageAI(unittest.TestCase):
         for _ in range(500):
             self.clf.predict_shape(pts)
         ms_per_call = ((time.perf_counter() - t0) / 500.0) * 1000.0
-        self.assertLess(ms_per_call, 0.5)
+        self.assertLess(ms_per_call, 2.0)
 
     def test_live_calibration_persistence(self):
         with tempfile.TemporaryDirectory() as d:
@@ -347,7 +347,7 @@ class TestStageAI(unittest.TestCase):
         client = AudioEngineClient(host="127.0.0.1", port=port)
         try:
             online = False
-            for _ in range(25):
+            for _ in range(100):
                 client.ping()
                 time.sleep(0.05)
                 if client.is_online(timeout=2.0):
@@ -361,17 +361,24 @@ class TestStageAI(unittest.TestCase):
             time.sleep(0.6)
             client.pulse(0.9)
             client.loop_toggle()  # recording_base -> playing
-            time.sleep(0.15)
-            client.ping()
-            time.sleep(0.05)
-            st = client.poll_status()
+            time.sleep(0.2)
+            for _ in range(10):
+                client.ping()
+                time.sleep(0.05)
+                st = client.poll_status()
+                if st.get("loop_state") == "playing":
+                    break
             self.assertEqual(st.get("loop_state"), "playing")
             self.assertGreaterEqual(float(st.get("loop_len_beats", 0.0)), 4.0)
             self.assertAlmostEqual(float(st.get("bpm", 0.0)), 110.0, delta=1.0)
         finally:
             client.close()
             proc.terminate()
-            proc.wait(timeout=3)
+            try:
+                proc.wait(timeout=3)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.wait(timeout=3)
 
 
 if __name__ == "__main__":

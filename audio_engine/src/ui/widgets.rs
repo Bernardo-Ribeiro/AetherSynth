@@ -90,9 +90,10 @@ pub fn cutoff_radial_knob(ui: &mut Ui, cutoff: &mut f32, size: f32, time_sec: f3
             let col = lerp_color(INDIGO, CYAN, u);
             painter.line_segment([active_pts[i], active_pts[i + 1]], Stroke::new(4.2_f32, col));
         }
-        let tip = *active_pts.last().unwrap();
-        painter.circle_filled(tip, 3.6, TEXT_PRIMARY);
-        painter.circle_stroke(tip, 6.0, Stroke::new(1.3_f32, CYAN));
+        if let Some(&tip) = active_pts.last() {
+            painter.circle_filled(tip, 3.6, TEXT_PRIMARY);
+            painter.circle_stroke(tip, 6.0, Stroke::new(1.3_f32, CYAN));
+        }
     }
 
     // Center telemetry readout
@@ -215,11 +216,12 @@ pub fn hud_ruler_slider(
     });
 
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, 19.0), Sense::click_and_drag());
-    if (resp.dragged() || resp.clicked()) && resp.interact_pointer_pos().is_some() {
-        let px = resp.interact_pointer_pos().unwrap().x;
-        let t = ((px - rect.min.x) / rect.width().max(1.0)).clamp(0.0, 1.0);
-        *value = min + t * (max - min);
-        changed = true;
+    if resp.dragged() || resp.clicked() {
+        if let Some(pos) = resp.interact_pointer_pos() {
+            let t = ((pos.x - rect.min.x) / rect.width().max(1.0)).clamp(0.0, 1.0);
+            *value = min + t * (max - min);
+            changed = true;
+        }
     }
 
     let t = ((*value - min) / (max - min).max(1e-5)).clamp(0.0, 1.0);
@@ -344,21 +346,22 @@ pub fn paint_oscilloscope(ui: &mut Ui, samples: &[f32; SCOPE_LEN], height: f32, 
             break;
         }
     }
-    let count = (SCOPE_LEN - start).min(128).max(2);
+    let count = (SCOPE_LEN - start).clamp(2, 128);
 
     let mut pts = Vec::with_capacity(count);
-    for i in 0..count {
+    for (i, &sample) in samples[start..start + count].iter().enumerate() {
         let u = i as f32 / (count - 1) as f32;
         let x = inner_x0 + u * inner_w;
-        let y = mid_y - samples[start + i].clamp(-1.0, 1.0) * amp;
+        let y = mid_y - sample.clamp(-1.0, 1.0) * amp;
         pts.push(Pos2::new(x, y));
     }
 
     painter.add(Shape::line(pts.clone(), Stroke::new(5.0_f32, with_alpha(CYAN, 40))));
-    for i in 0..(pts.len() - 1) {
-        let u = i as f32 / (pts.len() - 1) as f32;
+    let denom = (pts.len() - 1) as f32;
+    for (i, seg) in pts.windows(2).enumerate() {
+        let u = i as f32 / denom;
         let col = lerp_color(CYAN, INDIGO, u);
-        painter.line_segment([pts[i], pts[i + 1]], Stroke::new(1.7_f32, col));
+        painter.line_segment([seg[0], seg[1]], Stroke::new(1.7_f32, col));
     }
 
     painter.text(

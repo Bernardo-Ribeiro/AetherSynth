@@ -102,7 +102,7 @@ class TestVisionWorkerAndStereoEngine(unittest.TestCase):
         client = AudioEngineClient(host="127.0.0.1", port=port)
         try:
             online = False
-            for _ in range(25):
+            for _ in range(100):
                 client.ping()
                 time.sleep(0.05)
                 if client.is_online(timeout=2.0):
@@ -126,19 +126,32 @@ class TestVisionWorkerAndStereoEngine(unittest.TestCase):
             })
             time.sleep(0.1)
             client.note_off(64)
-            client.ping()
-            time.sleep(0.05)
-            st = client.poll_status()
+            st = {}
+            for _ in range(10):
+                client.ping()
+                time.sleep(0.05)
+                st = client.poll_status()
+                if abs(float(st.get("bpm", 0.0)) - 118.0) <= 1.0:
+                    break
             self.assertAlmostEqual(float(st.get("bpm", 0.0)), 118.0, delta=1.0)
         finally:
             client.close()
             proc.terminate()
-            proc.wait(timeout=3)
+            try:
+                proc.wait(timeout=3)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.wait(timeout=3)
 
     def test_vision_worker_starts_and_streams_heartbeat_without_camera(self):
         # Launch vision_worker in MAIN_MENU (camera standby) with isolated ports & SHM
         worker_script = os.path.join(VISION_DIR, "vision_worker.py")
         sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        if hasattr(socket, "SIO_UDP_CONNRESET"):
+            try:
+                sock.ioctl(socket.SIO_UDP_CONNRESET, False)
+            except OSError:
+                pass
         sock.bind(("127.0.0.1", 0))
         udp_port = sock.getsockname()[1]
         ctrl_sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
@@ -159,14 +172,17 @@ class TestVisionWorkerAndStereoEngine(unittest.TestCase):
                 stderr=subprocess.PIPE,
             )
             try:
-                sock.settimeout(4.0)
+                sock.settimeout(0.5)
                 received = None
-                deadline = time.monotonic() + 5.0
+                # Cold CI startup (especially Windows) may need time to import OpenCV/MediaPipe
+                # and train the default MLP weights on first launch.
+                deadline = time.monotonic() + 30.0
                 while time.monotonic() < deadline:
                     if proc.poll() is not None:
-                        _, err = proc.communicate(timeout=2)
+                        out, err = proc.communicate(timeout=2)
                         self.fail(
-                            f"vision_worker crashed early ({proc.returncode}): {err.decode(errors='replace')}"
+                            f"vision_worker crashed early ({proc.returncode}): "
+                            f"{err.decode(errors='replace')} | stdout: {out.decode(errors='replace')}"
                         )
                     try:
                         data, _ = sock.recvfrom(65536)
@@ -174,16 +190,28 @@ class TestVisionWorkerAndStereoEngine(unittest.TestCase):
                         if pkt.get("type") == "vision_state":
                             received = pkt
                             break
-                    except socket.timeout:
+                    except (socket.timeout, ConnectionResetError):
                         continue
                 self.assertIsNotNone(received, "Did not receive vision_state heartbeat without camera")
                 self.assertIn("calibration", received)
                 self.assertEqual(len(received["calibration"]["sample_counts"]), 8)
             finally:
+                # Ask worker to exit gracefully so Windows closes the mmap before TemporaryDirectory cleanup
+                try:
+                    sock.sendto(b'{"cmd":"shutdown"}', ("127.0.0.1", ctrl_port))
+                except OSError:
+                    pass
                 sock.close()
                 if proc.poll() is None:
-                    proc.terminate()
-                    proc.wait(timeout=3)
+                    try:
+                        proc.wait(timeout=3)
+                    except subprocess.TimeoutExpired:
+                        proc.terminate()
+                        try:
+                            proc.wait(timeout=3)
+                        except subprocess.TimeoutExpired:
+                            proc.kill()
+                            proc.wait(timeout=3)
                 if proc.stdout is not None:
                     proc.stdout.close()
                 if proc.stderr is not None:

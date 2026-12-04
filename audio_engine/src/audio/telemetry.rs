@@ -81,15 +81,17 @@ impl SharedTelemetry {
 
     #[inline]
     pub fn push_scope_sample(&self, sample: f32) {
-        let idx = self.scope_write_idx.fetch_add(1, Ordering::Relaxed) % SCOPE_LEN;
+        const { assert!(SCOPE_LEN.is_power_of_two()) };
+        let idx = self.scope_write_idx.fetch_add(1, Ordering::Relaxed) & (SCOPE_LEN - 1);
         self.scope_ring[idx].store(sample.to_bits(), Ordering::Relaxed);
     }
 
     pub fn read_scope(&self, out: &mut [f32; SCOPE_LEN]) {
-        let head = self.scope_write_idx.load(Ordering::Relaxed) % SCOPE_LEN;
-        for i in 0..SCOPE_LEN {
-            let idx = (head + i) % SCOPE_LEN;
-            out[i] = f32::from_bits(self.scope_ring[idx].load(Ordering::Relaxed));
+        const { assert!(SCOPE_LEN.is_power_of_two()) };
+        let head = self.scope_write_idx.load(Ordering::Relaxed) & (SCOPE_LEN - 1);
+        for (i, slot) in out.iter_mut().enumerate() {
+            let idx = (head + i) & (SCOPE_LEN - 1);
+            *slot = f32::from_bits(self.scope_ring[idx].load(Ordering::Relaxed));
         }
     }
 }

@@ -62,6 +62,16 @@ def _unit_vec(v: np.ndarray) -> np.ndarray:
     return v / norm
 
 
+_JOINT_A = np.array([0, 1, 2, 0, 5, 6, 0, 9, 10, 0, 13, 14, 0, 17, 18], dtype=np.intp)
+_JOINT_B = np.array([1, 2, 3, 5, 6, 7, 9, 10, 11, 13, 14, 15, 17, 18, 19], dtype=np.intp)
+_JOINT_C = np.array([2, 3, 4, 6, 7, 8, 10, 11, 12, 14, 15, 16, 18, 19, 20], dtype=np.intp)
+_TIPS = np.array([4, 8, 12, 16, 20], dtype=np.intp)
+_TIP_MCP_A = np.array([4, 8, 12, 16, 20], dtype=np.intp)
+_TIP_MCP_B = np.array([5, 5, 9, 13, 17], dtype=np.intp)
+_INTER_A = np.array([4, 8, 12, 16, 4], dtype=np.intp)
+_INTER_B = np.array([8, 12, 16, 20, 9], dtype=np.intp)
+
+
 def extract_geometric_features(landmarks_norm: List[Tuple[float, float, float]]) -> np.ndarray:
     """
     Extrai 30 atributos 3D invariantes a translacao, escala e rotacao 3D:
@@ -72,33 +82,30 @@ def extract_geometric_features(landmarks_norm: List[Tuple[float, float, float]])
     """
     pts = np.asarray(landmarks_norm, dtype=np.float32)
     wrist = pts[0]
-    palm_size = float(np.linalg.norm(pts[9] - wrist))
+    palm_vec = pts[9] - wrist
+    palm_size = float(math.sqrt(float(palm_vec[0] * palm_vec[0] + palm_vec[1] * palm_vec[1] + palm_vec[2] * palm_vec[2])))
     if palm_size < 1e-5:
         palm_size = 1e-5
+    inv_palm = np.float32(1.0 / palm_size)
 
-    joint_triples = [
-        (0, 1, 2), (1, 2, 3), (2, 3, 4),
-        (0, 5, 6), (5, 6, 7), (6, 7, 8),
-        (0, 9, 10), (9, 10, 11), (10, 11, 12),
-        (0, 13, 14), (13, 14, 15), (14, 15, 16),
-        (0, 17, 18), (17, 18, 19), (18, 19, 20),
-    ]
-    angles = []
-    for a, b, c in joint_triples:
-        v1 = _unit_vec(pts[b] - pts[a])
-        v2 = _unit_vec(pts[c] - pts[b])
-        angles.append(float(np.clip(np.dot(v1, v2), -1.0, 1.0)))
+    v1 = pts[_JOINT_B] - pts[_JOINT_A]
+    v2 = pts[_JOINT_C] - pts[_JOINT_B]
+    n1 = np.sqrt(np.sum(v1 * v1, axis=1))
+    n2 = np.sqrt(np.sum(v2 * v2, axis=1))
+    denom = n1 * n2
+    dots = np.sum(v1 * v2, axis=1)
+    angles = np.where((n1 >= 1e-6) & (n2 >= 1e-6), np.clip(dots / np.where(denom > 1e-12, denom, 1.0), -1.0, 1.0), 0.0)
 
-    tips = [4, 8, 12, 16, 20]
-    tip_wrist = [float(np.linalg.norm(pts[t] - wrist) / palm_size) for t in tips]
+    d_tw = pts[_TIPS] - wrist
+    tip_wrist = np.sqrt(np.sum(d_tw * d_tw, axis=1)) * inv_palm
 
-    tip_mcp_pairs = [(4, 5), (8, 5), (12, 9), (16, 13), (20, 17)]
-    tip_mcp = [float(np.linalg.norm(pts[t] - pts[m]) / palm_size) for t, m in tip_mcp_pairs]
+    d_tm = pts[_TIP_MCP_A] - pts[_TIP_MCP_B]
+    tip_mcp = np.sqrt(np.sum(d_tm * d_tm, axis=1)) * inv_palm
 
-    inter_pairs = [(4, 8), (8, 12), (12, 16), (16, 20), (4, 9)]
-    inter = [float(np.linalg.norm(pts[a] - pts[b]) / palm_size) for a, b in inter_pairs]
+    d_in = pts[_INTER_A] - pts[_INTER_B]
+    inter = np.sqrt(np.sum(d_in * d_in, axis=1)) * inv_palm
 
-    return np.asarray(angles + tip_wrist + tip_mcp + inter, dtype=np.float32)
+    return np.concatenate((angles, tip_wrist, tip_mcp, inter)).astype(np.float32, copy=False)
 
 
 def _random_rotation_3d(rng: np.random.Generator) -> np.ndarray:
@@ -305,19 +312,19 @@ class MLPChordClassifier:
         )
 
     def _load_weights(self):
-        data = np.load(self.weights_path)
-        self.mean = data["mean"].astype(np.float32)
-        self.scale = data["scale"].astype(np.float32)
-        self.weights = [data["W0"].astype(np.float32), data["W1"].astype(np.float32), data["W2"].astype(np.float32)]
-        self.biases = [data["b0"].astype(np.float32), data["b1"].astype(np.float32), data["b2"].astype(np.float32)]
-        self.val_accuracy = float(data["val_accuracy"][0])
+        with np.load(self.weights_path) as data:
+            self.mean = data["mean"].astype(np.float32)
+            self.scale = data["scale"].astype(np.float32)
+            self.weights = [data["W0"].astype(np.float32), data["W1"].astype(np.float32), data["W2"].astype(np.float32)]
+            self.biases = [data["b0"].astype(np.float32), data["b1"].astype(np.float32), data["b2"].astype(np.float32)]
+            self.val_accuracy = float(data["val_accuracy"][0])
 
     def _load_user_samples(self):
         if os.path.exists(self.user_samples_path):
             try:
-                data = np.load(self.user_samples_path)
-                self.user_X = data["X"].astype(np.float32)
-                self.user_y = data["y"].astype(np.int64)
+                with np.load(self.user_samples_path) as data:
+                    self.user_X = data["X"].astype(np.float32)
+                    self.user_y = data["y"].astype(np.int64)
             except Exception:
                 self.user_X = None
                 self.user_y = None

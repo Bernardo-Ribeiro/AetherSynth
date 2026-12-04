@@ -56,7 +56,7 @@ pub enum AudioCommand {
         instrument: String,
     },
     /// Telemetry packet sent from the Python Vision AI worker to the Rust GPU UI
-    VisionState(VisionStatePacket),
+    VisionState(Box<VisionStatePacket>),
     Ping,
 }
 

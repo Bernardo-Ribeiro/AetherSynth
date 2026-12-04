@@ -188,7 +188,10 @@ class HandTracker:
             base_dir = os.path.dirname(os.path.abspath(__file__))
             model_path = os.path.join(base_dir, "hand_landmarker.task")
 
-        base_options = python.BaseOptions(model_asset_path=model_path)
+        # Load via model_asset_buffer so Windows paths / Unicode paths never fail in MediaPipe C++
+        with open(model_path, "rb") as f:
+            model_bytes = f.read()
+        base_options = python.BaseOptions(model_asset_buffer=model_bytes)
         options = vision.HandLandmarkerOptions(
             base_options=base_options,
             running_mode=vision.RunningMode.VIDEO,
