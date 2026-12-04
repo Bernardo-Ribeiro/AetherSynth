@@ -21,14 +21,24 @@ pub struct CameraTextureFeed {
 
 impl CameraTextureFeed {
     pub fn new() -> Self {
-        let default_path = if std::path::Path::new("/dev/shm").is_dir() {
-            "/dev/shm/aethersynth_cam.shm"
+        let path = if let Ok(env_path) = std::env::var("CAM_SHM_PATH") {
+            PathBuf::from(env_path)
         } else {
-            "/tmp/aethersynth_cam.shm"
+            #[cfg(target_os = "linux")]
+            {
+                if std::path::Path::new("/dev/shm").is_dir() {
+                    PathBuf::from("/dev/shm/aethersynth_cam.shm")
+                } else {
+                    std::env::temp_dir().join("aethersynth_cam.shm")
+                }
+            }
+            #[cfg(not(target_os = "linux"))]
+            {
+                std::env::temp_dir().join("aethersynth_cam.shm")
+            }
         };
-        let path = std::env::var("CAM_SHM_PATH").unwrap_or_else(|_| default_path.to_string());
         Self {
-            path: PathBuf::from(path),
+            path,
             file: None,
             last_seq: 0,
             raw_buf: vec![0u8; 640 * 360 * 3],

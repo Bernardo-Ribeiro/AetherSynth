@@ -1,5 +1,6 @@
 import math
 import os
+import sys
 import threading
 import time
 from dataclasses import dataclass
@@ -77,17 +78,27 @@ class ThreadedCamera:
         if self._running:
             return self.cap is not None and self.cap.isOpened()
 
-        cap = cv2.VideoCapture(self.camera_index, cv2.CAP_V4L2)
-        if not cap.isOpened():
-            cap.release()
-            cap = cv2.VideoCapture(self.camera_index)
+        if sys.platform == "darwin":
+            backends = [cv2.CAP_AVFOUNDATION, cv2.CAP_ANY]
+        elif sys.platform == "win32":
+            backends = [cv2.CAP_DSHOW, cv2.CAP_MSMF, cv2.CAP_ANY]
+        else:
+            backends = [cv2.CAP_V4L2, cv2.CAP_ANY]
 
-        if not cap.isOpened():
-            cap.release()
+        cap = None
+        for backend in backends:
+            cand = cv2.VideoCapture(self.camera_index, backend)
+            if cand.isOpened():
+                cap = cand
+                break
+            cand.release()
+
+        if cap is None:
             self._error = "Webcam nao encontrada (indice 0)."
             return False
 
-        cap.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*"MJPG"))
+        if sys.platform != "darwin":
+            cap.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*"MJPG"))
         cap.set(cv2.CAP_PROP_FRAME_WIDTH, self.width)
         cap.set(cv2.CAP_PROP_FRAME_HEIGHT, self.height)
         cap.set(cv2.CAP_PROP_FPS, self.fps)

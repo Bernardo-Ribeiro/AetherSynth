@@ -334,7 +334,8 @@ class TestStageAI(unittest.TestCase):
         self.assertEqual(img_cel.shape, (720, 1280, 3))
 
     def test_rust_udp_roundtrip_headless(self):
-        rust_bin = os.path.join(PROJECT_DIR, "audio_engine", "target", "release", "audio_engine")
+        bin_name = "audio_engine.exe" if sys.platform == "win32" else "audio_engine"
+        rust_bin = os.path.join(PROJECT_DIR, "audio_engine", "target", "release", bin_name)
         if not os.path.exists(rust_bin):
             self.skipTest("Rust release binary nao compilado ainda")
 

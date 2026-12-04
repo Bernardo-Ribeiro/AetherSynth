@@ -1,11 +1,12 @@
-use eframe::egui::{self, Align2, Color32, FontId, Pos2, Rect, Rounding, Sense, Stroke, Ui, Vec2};
+use eframe::egui::{self, Align2, Color32, FontId, Pos2, Rect, Rounding, Sense, Shape, Stroke, Ui, Vec2};
 
 use crate::audio::instruments::InstrumentId;
 use crate::ui::logo::paint_brand_mark;
 use crate::ui::theme::{
-    lerp_color, paint_glass_rect, with_alpha, AMBER, BG_ELEVATED, BG_OBSIDIAN, BG_SURFACE,
-    BORDER_SUBTLE, CORAL_RED, EMERALD, ICE_BLUE, ICE_LIGHT, INDIGO, TEXT_MUTED, TEXT_PRIMARY,
-    TEXT_SECONDARY,
+    blend_opaque, chamfer_poly, hud_button, lerp_color, paint_btn_icon, paint_hud_brackets,
+    paint_hud_grid, paint_hud_panel, paint_jarvis_rings, paint_radial_glow, rgba_pm, with_alpha,
+    AMBER, BG_HUD_ELEVATED, BG_HUD_PANEL, BG_HUD_SURFACE, BG_VOID, BtnIcon, ButtonVariant,
+    CORAL_RED, CYAN, CYAN_BRIGHT, EMERALD, INDIGO, TEXT_MUTED, TEXT_PRIMARY, TEXT_SECONDARY,
 };
 use crate::ui::{AppAction, AppScreen, UiSnapshot};
 
@@ -13,56 +14,69 @@ pub fn draw_main_menu(ui: &mut Ui, snap: &UiSnapshot, actions: &mut Vec<AppActio
     let rect = ui.max_rect();
     let painter = ui.painter();
 
-    // Deep obsidian background with subtle ambient radial glow
-    painter.rect_filled(rect, Rounding::ZERO, BG_OBSIDIAN);
-    let glow_center = Pos2::new(rect.center().x, rect.min.y + rect.height() * 0.24);
-    painter.circle_filled(
-        glow_center,
-        rect.width().min(rect.height()) * 0.42,
-        with_alpha(ICE_BLUE, 14),
+    // 1. Deep Stark Void + Subtle Holographic Blueprint Grid
+    painter.rect_filled(rect, Rounding::ZERO, BG_VOID);
+    paint_hud_grid(painter, rect, 44.0, 10);
+
+    // 2. Silky GPU Radial Aura + Rotating J.A.R.V.I.S. Concentric Rings behind Hero
+    let min_dim = rect.width().min(rect.height());
+    let hero_glow_center = Pos2::new(rect.center().x, rect.min.y + rect.height() * 0.25);
+    paint_radial_glow(painter, hero_glow_center, min_dim * 0.48, rgba_pm(0, 229, 255, 24));
+    paint_radial_glow(
+        painter,
+        Pos2::new(rect.center().x + 180.0, rect.min.y + rect.height() * 0.34),
+        min_dim * 0.36,
+        rgba_pm(110, 146, 255, 16),
     );
-    painter.circle_filled(
-        Pos2::new(rect.center().x + 140.0, rect.min.y + rect.height() * 0.30),
-        rect.width().min(rect.height()) * 0.30,
-        with_alpha(INDIGO, 12),
+    paint_jarvis_rings(
+        painter,
+        hero_glow_center,
+        min_dim * 0.36,
+        snap.time_sec * 0.65,
+        snap.master_energy,
+        with_alpha(CYAN, 110),
     );
 
-    // Subtle acoustic background wave lines
+    // Subtle outer viewport corner brackets
+    paint_hud_brackets(painter, rect.shrink(14.0), 14.0, with_alpha(CYAN, 120), 22.0);
+
+    // Subtle animated acoustic horizon waveforms
     let t = snap.time_sec;
-    for wave_idx in 0..3 {
-        let base_y = rect.min.y + rect.height() * (0.28 + wave_idx as f32 * 0.22);
-        let mut pts = Vec::with_capacity(64);
-        for i in 0..64 {
-            let u = i as f32 / 63.0;
+    for wave_idx in 0..2 {
+        let base_y = rect.min.y + rect.height() * (0.32 + wave_idx as f32 * 0.34);
+        let mut pts = Vec::with_capacity(72);
+        for i in 0..72 {
+            let u = i as f32 / 71.0;
             let x = rect.min.x + u * rect.width();
             let y = base_y
-                + (u * 7.0 + t * (0.7 + wave_idx as f32 * 0.25) + wave_idx as f32).sin()
-                    * (12.0 + wave_idx as f32 * 6.0);
+                + (u * 8.0 + t * (0.7 + wave_idx as f32 * 0.25) + wave_idx as f32).sin()
+                    * (9.0 + wave_idx as f32 * 5.0);
             pts.push(Pos2::new(x, y));
         }
-        let col = if wave_idx % 2 == 0 {
-            with_alpha(ICE_BLUE, 14)
-        } else {
-            with_alpha(INDIGO, 12)
-        };
-        painter.add(egui::Shape::line(pts, Stroke::new(1.2_f32, col)));
+        painter.add(Shape::line(
+            pts,
+            Stroke::new(0.9_f32, rgba_pm(0, 229, 255, 18)),
+        ));
     }
 
-    // Centered Hero + Cards container
-    let content_w = (rect.width() - 64.0).clamp(540.0, 920.0);
+    // Centered Hero + Tactical Grid Container
+    let content_w = (rect.width() - 72.0).clamp(600.0, 940.0);
     let content_rect = Rect::from_center_size(
         rect.center(),
-        Vec2::new(content_w, (rect.height() - 48.0).min(680.0)),
+        Vec2::new(content_w, (rect.height() - 44.0).min(680.0)),
     );
 
-    ui.allocate_new_ui(egui::UiBuilder::new().max_rect(content_rect), |ui| {
-        ui.vertical_centered(|ui| {
+    ui.allocate_new_ui(
+        egui::UiBuilder::new()
+            .max_rect(content_rect)
+            .layout(egui::Layout::top_down(egui::Align::Center)),
+        |ui| {
             ui.add_space(12.0);
 
             // Hero Brand Mark + Wordmark
             let (hero_rect, _) = ui.allocate_exact_size(Vec2::new(content_w, 120.0), Sense::hover());
             let mark_rect = Rect::from_center_size(
-                Pos2::new(hero_rect.center().x - 190.0, hero_rect.center().y),
+                Pos2::new(hero_rect.center().x - 196.0, hero_rect.center().y),
                 Vec2::splat(94.0),
             );
             paint_brand_mark(ui.painter(), mark_rect, snap.time_sec, snap.master_energy, true);
@@ -77,75 +91,85 @@ pub fn draw_main_menu(ui: &mut Ui, snap: &UiSnapshot, actions: &mut Vec<AppActio
                 TEXT_PRIMARY,
             );
             ui.painter().text(
-                Pos2::new(tx + 132.0, ty),
+                Pos2::new(tx + 135.0, ty),
                 Align2::LEFT_CENTER,
                 "Synth",
                 FontId::proportional(44.0),
-                ICE_BLUE,
+                CYAN,
             );
             ui.painter().text(
                 Pos2::new(tx + 2.0, ty + 32.0),
                 Align2::LEFT_CENTER,
-                "GESTURAL DIGITAL PERFORMANCE INSTRUMENT  •  GPU COCKPIT",
-                FontId::monospace(10.8),
+                "HOLOGRAPHIC GESTURAL SYNTHESIZER  //  STAGE AI COCKPIT",
+                FontId::monospace(10.2),
                 TEXT_MUTED,
             );
 
             ui.add_space(10.0);
 
-            // Status Badges Row
+            // Status Telemetry Strip
             ui.horizontal(|ui| {
-                let row_w = 560.0_f32.min(content_w);
-                ui.add_space(((content_w - row_w) * 0.5).max(0.0));
-                draw_status_pill(
-                    ui,
-                    &format!("RUST DSP  •  {}", snap.buffer_mode),
-                    EMERALD,
-                    true,
-                );
-                draw_status_pill(
-                    ui,
-                    if snap.vision_online {
-                        "VISION AI  •  ONLINE"
-                    } else {
-                        "VISION AI  •  AGUARDANDO"
-                    },
-                    if snap.vision_online { ICE_BLUE } else { AMBER },
-                    snap.vision_online,
-                );
-                let mlp_pct = (snap.vision.calibration.val_accuracy * 100.0).round() as i32;
-                let mlp_txt = if mlp_pct > 0 {
-                    format!("MLP 3D  •  {}%", mlp_pct)
-                } else {
-                    "MLP 3D  •  PRONTO".to_string()
-                };
-                draw_status_pill(ui, &mlp_txt, INDIGO, true);
+                let pills = [
+                    (format!("SYS.DSP // {}", snap.buffer_mode), EMERALD),
+                    (
+                        if snap.vision_online {
+                            "OPTIC.AI // ONLINE".to_string()
+                        } else {
+                            "OPTIC.AI // STANDBY".to_string()
+                        },
+                        if snap.vision_online { CYAN } else { AMBER },
+                    ),
+                    (
+                        {
+                            let mlp_pct =
+                                (snap.vision.calibration.val_accuracy * 100.0).round() as i32;
+                            if mlp_pct > 0 {
+                                format!("MLP.3D // {}%", mlp_pct)
+                            } else {
+                                "MLP.3D // READY".to_string()
+                            }
+                        },
+                        INDIGO,
+                    ),
+                ];
+                let approx_w: f32 = pills
+                    .iter()
+                    .map(|(t, _)| (t.len() as f32 * 6.8 + 30.0).max(134.0))
+                    .sum::<f32>()
+                    + 16.0;
+                ui.add_space(((content_w - approx_w) * 0.5).max(0.0));
+                for (text, col) in pills {
+                    draw_hud_status_chip(ui, &text, col);
+                }
             });
 
-            ui.add_space(26.0);
+            ui.add_space(24.0);
 
-            // Primary Action Grid (2x2 Futuristic Glass Cards)
+            // 2x2 J.A.R.V.I.S. Command Modules
+            let sp = ui.spacing().item_spacing.x;
             let gap = 14.0;
-            let card_w = (content_w - gap) * 0.5;
-            let card_h = 118.0;
+            let card_w = (content_w - gap - sp) * 0.5;
+            let card_h = 122.0;
 
             ui.horizontal(|ui| {
-                if menu_card(
+                if jarvis_menu_card(
                     ui,
                     "card_loop",
+                    "01",
                     "LOOP SESSION",
                     "Grave bases harmonicas com sinais de palco, trave o tom pela IA e improvise melodias com 5 instrumentos estereo.",
                     "PALCO PRINCIPAL",
-                    ICE_BLUE,
+                    CYAN,
                     Vec2::new(card_w, card_h),
                 ) {
                     actions.push(AppAction::SetScreen(AppScreen::Stage));
                     actions.push(AppAction::TrainingStop);
                 }
-                ui.add_space(gap);
-                if menu_card(
+                ui.add_space(gap - sp);
+                if jarvis_menu_card(
                     ui,
                     "card_challenge",
+                    "02",
                     "MODO DESAFIO",
                     "Pratique progressoes musicais reais com icones vetoriais guiados, pontuacao e feedback imediato no painel lateral.",
                     "TREINO GUIADO",
@@ -157,12 +181,13 @@ pub fn draw_main_menu(ui: &mut Ui, snap: &UiSnapshot, actions: &mut Vec<AppActio
                 }
             });
 
-            ui.add_space(gap);
+            ui.add_space(6.0);
 
             ui.horizontal(|ui| {
-                if menu_card(
+                if jarvis_menu_card(
                     ui,
                     "card_calibrate",
+                    "03",
                     "CALIBRAR IA",
                     "Capture 30 amostras da sua propria mao por classe e retreine a Rede Neural MLP em segundos.",
                     "FEW-SHOT LIVE",
@@ -171,10 +196,11 @@ pub fn draw_main_menu(ui: &mut Ui, snap: &UiSnapshot, actions: &mut Vec<AppActio
                 ) {
                     actions.push(AppAction::SetScreen(AppScreen::Calibration));
                 }
-                ui.add_space(gap);
-                if menu_card(
+                ui.add_space(gap - sp);
+                if jarvis_menu_card(
                     ui,
                     "card_howto",
+                    "04",
                     "COMO JOGAR & TIMBRES",
                     "Guia visual dos 7 sinais musicais + orientacoes de qualidade e teste interativo dos instrumentos estereo.",
                     "MANUAL + AUDIO",
@@ -185,52 +211,61 @@ pub fn draw_main_menu(ui: &mut Ui, snap: &UiSnapshot, actions: &mut Vec<AppActio
                 }
             });
 
-            ui.add_space(22.0);
+            ui.add_space(20.0);
 
-            // Compact Instrument Strip Preview + Quit
-            let (strip_rect, _) = ui.allocate_exact_size(Vec2::new(content_w, 52.0), Sense::hover());
-            paint_glass_rect(ui.painter(), strip_rect, BG_SURFACE, BORDER_SUBTLE, 12.0);
+            // Bottom Quick Synth Audition Console + Exit
+            let (strip_rect, _) = ui.allocate_exact_size(Vec2::new(content_w, 54.0), Sense::hover());
+            paint_hud_panel(ui.painter(), strip_rect, BG_HUD_PANEL, CYAN, 10.0, true);
 
             ui.allocate_new_ui(
-                egui::UiBuilder::new().max_rect(strip_rect.shrink2(Vec2::new(14.0, 8.0))),
+                egui::UiBuilder::new()
+                    .max_rect(strip_rect.shrink2(Vec2::new(16.0, 8.0)))
+                    .layout(egui::Layout::left_to_right(egui::Align::Center)),
                 |ui| {
-                    ui.horizontal_centered(|ui| {
-                        ui.label(
-                            egui::RichText::new("TIMBRE LIVE:")
-                                .font(FontId::monospace(10.5))
-                                .color(TEXT_MUTED),
-                        );
-                        for inst in InstrumentId::ALL {
-                            let active = snap.live_instrument == inst;
-                            if crate::ui::theme::tactile_button(
-                                ui,
-                                &format!("menu_inst_{}", inst.slug()),
-                                inst.short_tag(),
-                                Vec2::new(78.0, 30.0),
-                                ICE_BLUE,
-                                active,
-                            )
-                            .clicked()
-                            {
-                                actions.push(AppAction::SetLiveInstrument(inst));
-                                actions.push(AppAction::AuditionNote(60));
-                            }
+                    ui.label(
+                        egui::RichText::new("LIVE // TIMBRE")
+                            .font(FontId::monospace(9.8))
+                            .color(TEXT_MUTED),
+                    );
+                    ui.add_space(6.0);
+                    for inst in InstrumentId::ALL {
+                        let active = snap.live_instrument == inst;
+                        if hud_button(
+                            ui,
+                            &format!("menu_inst_{}", inst.slug()),
+                            inst.short_tag(),
+                            Vec2::new(82.0, 30.0),
+                            CYAN,
+                            active,
+                            if active {
+                                ButtonVariant::Primary
+                            } else {
+                                ButtonVariant::Ghost
+                            },
+                            BtnIcon::None,
+                        )
+                        .clicked()
+                        {
+                            actions.push(AppAction::SetLiveInstrument(inst));
+                            actions.push(AppAction::AuditionNote(60));
                         }
+                    }
 
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if crate::ui::theme::tactile_button(
-                                ui,
-                                "menu_quit",
-                                "SAIR",
-                                Vec2::new(82.0, 30.0),
-                                CORAL_RED,
-                                false,
-                            )
-                            .clicked()
-                            {
-                                actions.push(AppAction::Quit);
-                            }
-                        });
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if hud_button(
+                            ui,
+                            "menu_quit",
+                            "SAIR",
+                            Vec2::new(78.0, 30.0),
+                            CORAL_RED,
+                            false,
+                            ButtonVariant::Danger,
+                            BtnIcon::None,
+                        )
+                        .clicked()
+                        {
+                            actions.push(AppAction::Quit);
+                        }
                     });
                 },
             );
@@ -238,43 +273,43 @@ pub fn draw_main_menu(ui: &mut Ui, snap: &UiSnapshot, actions: &mut Vec<AppActio
             ui.add_space(10.0);
             ui.label(
                 egui::RichText::new(format!(
-                    "Camera desligada no menu (economia de CPU)  •  Resolucao GPU nativa  •  Audio: {}",
-                    snap.audio_device_name
+                    "CAMERA STANDBY NO MENU  //  GPU NATIVA  //  AUDIO: {}",
+                    snap.audio_device_name.to_uppercase()
                 ))
-                .font(FontId::monospace(10.0))
+                .font(FontId::monospace(9.6))
                 .color(TEXT_MUTED),
             );
-        });
-    });
+        },
+    );
 }
 
-fn draw_status_pill(ui: &mut Ui, text: &str, accent: Color32, online: bool) {
-    let w = (text.len() as f32 * 6.8 + 28.0).max(120.0);
-    let (rect, _) = ui.allocate_exact_size(Vec2::new(w, 26.0), Sense::hover());
-    paint_glass_rect(
-        ui.painter(),
-        rect,
-        BG_SURFACE,
-        with_alpha(accent, if online { 120 } else { 70 }),
-        13.0,
-    );
-    ui.painter().circle_filled(
-        Pos2::new(rect.min.x + 12.0, rect.center().y),
-        3.5,
+fn draw_hud_status_chip(ui: &mut Ui, text: &str, accent: Color32) {
+    let w = (text.len() as f32 * 6.8 + 30.0).max(134.0);
+    let (rect, _) = ui.allocate_exact_size(Vec2::new(w, 25.0), Sense::hover());
+    let poly = chamfer_poly(rect, 6.0);
+    ui.painter().add(Shape::convex_polygon(
+        poly,
+        blend_opaque(BG_HUD_PANEL, accent, 0.08),
+        Stroke::new(1.0_f32, with_alpha(accent, 95)),
+    ));
+    ui.painter().rect_filled(
+        Rect::from_center_size(Pos2::new(rect.min.x + 12.0, rect.center().y), Vec2::splat(4.5)),
+        Rounding::ZERO,
         accent,
     );
     ui.painter().text(
         Pos2::new(rect.min.x + 22.0, rect.center().y),
         Align2::LEFT_CENTER,
         text,
-        FontId::monospace(10.0),
+        FontId::monospace(9.8),
         TEXT_SECONDARY,
     );
 }
 
-fn menu_card(
+fn jarvis_menu_card(
     ui: &mut Ui,
     id: &str,
+    index: &str,
     title: &str,
     desc: &str,
     tag: &str,
@@ -285,79 +320,105 @@ fn menu_card(
     let hover_t = ui.ctx().animate_bool_with_time(
         ui.make_persistent_id((id, "hover")),
         resp.hovered(),
-        0.15,
+        0.13,
     );
     let press_t = ui.ctx().animate_bool_with_time(
         ui.make_persistent_id((id, "press")),
         resp.is_pointer_button_down_on(),
-        0.10,
+        0.08,
     );
 
-    let draw_rect = rect.shrink(press_t * 2.0);
-    let fill = lerp_color(BG_SURFACE, BG_ELEVATED, hover_t);
-    let border = lerp_color(BORDER_SUBTLE, with_alpha(accent, 210), hover_t);
+    let r = rect.shrink(press_t * 1.6);
+    let cut = 12.0;
+    let fill = lerp_color(
+        BG_HUD_PANEL,
+        blend_opaque(BG_HUD_ELEVATED, accent, 0.14),
+        hover_t,
+    );
     let painter = ui.painter();
 
     if hover_t > 0.02 {
-        painter.rect_stroke(
-            draw_rect.expand(1.5),
-            Rounding::same(15.5),
-            Stroke::new(2.0_f32, with_alpha(accent, (hover_t * 50.0) as u8)),
+        painter.add(Shape::convex_polygon(
+            chamfer_poly(r.expand(1.5), cut + 0.5),
+            Color32::TRANSPARENT,
+            Stroke::new(2.4_f32, with_alpha(accent, (hover_t * 42.0) as u8)),
+        ));
+    }
+
+    paint_hud_panel(painter, r, fill, accent, cut, true);
+
+    // Top scan line illuminates on hover
+    if hover_t > 0.05 {
+        painter.line_segment(
+            [
+                Pos2::new(r.min.x + cut + 4.0, r.min.y + 1.0),
+                Pos2::new(r.max.x - 4.0, r.min.y + 1.0),
+            ],
+            Stroke::new(1.8_f32, with_alpha(accent, (hover_t * 230.0) as u8)),
         );
     }
-    paint_glass_rect(painter, draw_rect, fill, border, 14.0);
 
-    // Accent bar on left edge
-    let bar = Rect::from_min_size(
-        Pos2::new(draw_rect.min.x + 10.0, draw_rect.min.y + 18.0),
-        Vec2::new(3.5, draw_rect.height() - 36.0),
+    // Left micro telemetry stripe
+    let stripe = Rect::from_min_size(
+        Pos2::new(r.min.x + 10.0, r.min.y + 20.0),
+        Vec2::new(2.8, r.height() - 40.0),
     );
-    painter.rect_filled(bar, Rounding::same(2.0), accent);
+    painter.rect_filled(stripe, Rounding::ZERO, with_alpha(accent, (155.0 + 100.0 * hover_t) as u8));
 
-    // Tag pill top-right
-    let tag_w = tag.len() as f32 * 6.5 + 16.0;
+    // Index + Title
+    painter.text(
+        Pos2::new(r.min.x + 24.0, r.min.y + 26.0),
+        Align2::LEFT_CENTER,
+        format!("{} //", index),
+        FontId::monospace(11.5),
+        accent,
+    );
+    painter.text(
+        Pos2::new(r.min.x + 66.0, r.min.y + 26.0),
+        Align2::LEFT_CENTER,
+        title,
+        FontId::proportional(16.5),
+        TEXT_PRIMARY,
+    );
+
+    // Chamfered tag badge top-right
+    let tag_w = tag.len() as f32 * 6.3 + 16.0;
     let tag_r = Rect::from_min_size(
-        Pos2::new(draw_rect.max.x - tag_w - 14.0, draw_rect.min.y + 14.0),
+        Pos2::new(r.max.x - tag_w - 14.0, r.min.y + 14.0),
         Vec2::new(tag_w, 20.0),
     );
-    painter.rect_filled(tag_r, Rounding::same(6.0), with_alpha(accent, 28));
+    painter.add(Shape::convex_polygon(
+        chamfer_poly(tag_r, 5.0),
+        blend_opaque(BG_HUD_SURFACE, accent, 0.20),
+        Stroke::new(1.0_f32, with_alpha(accent, 110)),
+    ));
     painter.text(
         tag_r.center(),
         Align2::CENTER_CENTER,
         tag,
-        FontId::monospace(9.5),
+        FontId::monospace(9.0),
         accent,
     );
 
-    // Title
-    painter.text(
-        Pos2::new(draw_rect.min.x + 26.0, draw_rect.min.y + 26.0),
-        Align2::LEFT_CENTER,
-        title,
-        FontId::proportional(18.0),
-        TEXT_PRIMARY,
-    );
-
-    // Wrapped description
+    // Description
     let galley = painter.layout(
         desc.to_string(),
-        FontId::proportional(12.2),
+        FontId::proportional(12.0),
         if resp.hovered() { TEXT_SECONDARY } else { TEXT_MUTED },
-        draw_rect.width() - 44.0,
+        r.width() - 50.0,
     );
     painter.galley(
-        Pos2::new(draw_rect.min.x + 26.0, draw_rect.min.y + 48.0),
+        Pos2::new(r.min.x + 24.0, r.min.y + 49.0),
         galley,
         Color32::TRANSPARENT,
     );
 
-    // Subtle arrow cue
-    painter.text(
-        Pos2::new(draw_rect.max.x - 18.0, draw_rect.max.y - 18.0),
-        Align2::RIGHT_BOTTOM,
-        "→",
-        FontId::proportional(16.0),
-        lerp_color(TEXT_MUTED, ICE_LIGHT, hover_t),
+    // Crisp vector arrow cue
+    paint_btn_icon(
+        painter,
+        Pos2::new(r.max.x - 24.0 + hover_t * 3.0, r.max.y - 20.0),
+        BtnIcon::ArrowRight,
+        lerp_color(TEXT_MUTED, CYAN_BRIGHT, hover_t),
     );
 
     let _ = resp.clone().on_hover_cursor(egui::CursorIcon::PointingHand);

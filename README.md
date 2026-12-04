@@ -4,57 +4,88 @@
 
 # AetherSynth
 
-> **Instrumento Musical de Sinais de Palco, Loop Session & IA Harmônica em Tempo Real**
-> Projeto para a disciplina de **Tópicos Avançados (IA ou Robótica)** — Curso TADS.
+> **Instrumento Musical Digital de Palco — GPU Stage Cockpit, Motor Estéreo Multi-Instrumento, Loop Session & IA Harmônica em Tempo Real**
 
 ---
 
 ## Visão Geral
 
-O **AetherSynth** transforma uma webcam comum em um sintetizador gestual de baixíssima latência orientado por **sinais musicais de palco**, **Loop Session** e **Inteligência Artificial consolidada** — com uma interface estilo jogo 100% operável via **cliques do mouse** (sem precisar decorar atalhos de teclado).
+O **AetherSynth** transforma uma webcam comum em um instrumento digital de performance de baixíssima latência, rodando com **interface nativa em Rust acelerada por GPU (`eframe`/`egui`)** na resolução real do monitor (1080p / 1440p / 4K / Retina), **motor DSP estéreo lock-free** e **worker de Visão & IA headless em Python** (`640×360 @ 60 FPS`).
+
+### Pilares do Sistema
+
+1. **Interface GPU Estilo J.A.R.V.I.S. (`audio_engine/src/ui/`):**
+   - Câmera central 16:9 escalada pela GPU com cantoneiras ópticas, pads melódicos holográficos e esqueleto vetorial nítido na resolução da tela.
+   - **Painéis laterais recuáveis pelo mouse** (ou tecla `Tab`): *Expressão & Efeitos* à esquerda e *Rack de Instrumentos + VU Meters + Osciloscópio A-Wave ao vivo* à direita.
+2. **Motor de Áudio Estéreo Multi-Instrumento (`audio_engine/src/audio/`):**
+   - **5 instrumentos pré-alocados** com troca preservando a cauda (*tail-preserving*) e seleção independente para **Base/Acordes** e **Live/Melodia**: *Ambient Pad*, *Electric Piano (Rhodes FM)*, *Synth Bass (mono/legato/glide)*, *Ambient Pluck (Karplus-Strong)* e *Classic Synth (Saw/Sine/Square/Triangle)*.
+   - **Efeitos estéreo + Gesture Morphing:** filtro SVF estéreo, chorus LFO, delay ping-pong sincronizado ao BPM, reverb algorítmico estéreo e morphing contínuo em direção ao *Ambient Pad*.
+   - **Looper `sample-accurate`:** quantização proporcional em múltiplos de 4 batidas, overdub melódico e *time-stretch* de BPM sem alterar a afinação.
+3. **Inteligência Artificial em Tempo Real (`vision_ai/`):**
+   - **Rede Neural MLP (`30 -> 64 -> 32 -> 8`) Invariante à Rotação 3D (`vision_ai/gestures.py`)** + calibração *few-shot* ao vivo.
+   - **Detector de Tom e Escala (`vision_ai/harmony_ai.py`):** perfis de Krumhansl-Kessler + verossimilhança diatônica (com toggle *Free Play* cromático).
+   - **Pulso Rítmico Cinemático & Filtro 1€ (`vision_ai/tracker.py`, `vision_ai/rhythm.py`):** captura assíncrona + tap-tempo no ar.
 
 ---
 
-## Onde entra a Inteligência Artificial?
-
-1. **Rede Neural MLP (`30 -> 64 -> 32 -> 8`) Invariante à Rotação 3D (`vision_ai/gestures.py`)**:
-   - Extrai 30 atributos geométricos 3D (15 cossenos articulares, distâncias ponta-pulso, ponta-MCP e relações interdigitais normalizadas pela palma).
-   - Reconhece os **7 sinais musicais de palco** (`Dó`, `Ré`, `Mi`, `Fá`, `Sol`, `Lá`, `Si`) + `Punho` (silêncio) via multiplicação matricial direta em NumPy (~`0,01 ms` por inferência), sem desvios `if/elif` interceptando o modelo.
-   - Em um segundo estágio, o vetor direcional da mão define a qualidade/acidente: **para cima (`↑`) = Maior**, **para baixo (`↓`) = Menor**, **direita (`→`) = Sustenido (`#`)** e **esquerda (`←`) = Bemol (`b`)**.
-   - **Calibração Ao Vivo (`CALIBRAR IA`)**: grave amostras da sua própria mão na tela e retreine a MLP em segundos.
-2. **IA Detectora de Tom e Escala (`vision_ai/harmony_ai.py`)**:
-   - Analisa os acordes gravados no Loop Session com perfis tonais de **Krumhansl-Kessler + verossimilhança diatônica Bayesiana** nas 24 tonalidades.
-   - Trava automaticamente os **8 pads melódicos** na escala diatônica do tom vencedor (eliminando notas fora do tom) e destaca as notas da tríade do acorde que está soando no compasso atual.
-3. **Pulso Rítmico Cinemático & Filtro 1€ (`vision_ai/tracker.py`, `vision_ai/rhythm.py`)**:
-   - Captura assíncrona (`ThreadedCamera` com `BUFFERSIZE=1`) + suavização **1-Euro Filter** sem lag.
-   - A **mão esquerda** controla o *Cutoff* (abertura), *Pitch Bend* isolado para melodia e detecta **gestos pulsantes verticais** no ar para ajustar o **BPM** do loop em tempo real (*time-stretch* mantendo a afinação).
-
----
-
-## Arquitetura de Baixa Latência (Rust Lock-Free + Python Vision)
+## Arquitetura Multiplataforma (Linux • macOS • Windows)
 
 ```
- Webcam (Thread MJPG BUFFERSIZE=1) ──> MediaPipe + 1-Euro Filter ──> MLP (0.01ms) + Harmony AI
-                                                                              │
-                                                                 UDP 127.0.0.1:8765
-                                                                              ▼
- Alto-Falantes <── cpal Fixed(256) <── PolySynth (16 vozes) + LoopEngine <── mpsc + Atomics
+ Webcam (640×360 @ 60 FPS) ──> Python Vision Worker (MediaPipe + 1€ + MLP + Harmony AI)
+                                      │                                  │
+                         mmap (/dev/shm ou TEMP)                UDP 127.0.0.1:8765/8766
+                                      ▼                                  ▼
+  Monitor (GPU Nativa) <── Rust eframe/egui Cockpit <──> Lock-Free Stereo DSP (cpal) ──> Áudio
 ```
 
-- **Zero `Mutex` no callback de áudio (`audio_engine/src/main.rs`)**: parâmetros contínuos trafegam via `AtomicU32`/`AtomicU8` e eventos discretos via canal `mpsc`.
-- **Looper `sample-accurate` (`audio_engine/src/looper.rs`)**: quantiza bases gravadas proporcionalmente em múltiplos de 4 batidas e suporta *overdub* melódico sobre a harmonia.
+Uma única branch (`master`) compila nativamente para:
+- **Linux** (ALSA/PipeWire + Wayland/X11 + V4L2 + `/dev/shm`)
+- **macOS Apple Silicon / Intel** (CoreAudio + OpenGL/Retina + AVFoundation + `/tmp`)
+- **Windows 10/11** (WASAPI + OpenGL + DirectShow/MSMF + `%TEMP%`)
 
 ---
 
-## Como Executar
+## Como Instalar e Executar
 
+### Pré-requisitos (todos os sistemas)
+- **Rust** (`cargo` / `rustc` via [rustup.rs](https://rustup.rs))
+- **Python 3.11 ou 3.12** *(recomendado pela compatibilidade oficial dos wheels do MediaPipe)*
+
+### Linux
 ```bash
-cd /home/bernardo/Projetos/gestures-music-ai
+# Dependências de áudio/vídeo (Ubuntu/Debian):
+# sudo apt install libasound2-dev libgl1-mesa-dev libxkbcommon-dev libwayland-dev pkg-config
+
+python3.11 -m venv vision_ai/venv
+vision_ai/venv/bin/pip install -r vision_ai/requirements.txt
 ./run.sh
 ```
 
-O programa abre no **Menu Principal** (antes mesmo de ligar a câmera) com botões clicáveis para:
-- **Iniciar Loop Session** (gravar base de acordes, travar o tom e improvisar melodia por cima)
-- **Modo Desafio** (praticar progressões populares com pontuação e feedback adaptativo da IA)
-- **Calibrar IA** (retreinar a Rede Neural com a sua mão)
-- **Como Jogar & Timbre** (guia visual de gestos e seleção de forma de onda)
+### macOS (MacBook Pro Apple Silicon M1/M2/M3/M4 ou Intel)
+```bash
+xcode-select --install   # caso ainda não tenha as ferramentas de compilação
+python3.11 -m venv vision_ai/venv
+vision_ai/venv/bin/pip install -r vision_ai/requirements.txt
+./run.sh
+```
+> Na primeira execução, autorize o acesso à câmera para o seu terminal em *Ajustes do Sistema → Privacidade e Segurança → Câmera*.
+
+### Windows 10 / 11 (PowerShell)
+```powershell
+py -3.11 -m venv vision_ai\venv
+vision_ai\venv\Scripts\pip install -r vision_ai\requirements.txt
+.\run.ps1
+```
+*(Ou clique duas vezes em `run.bat` após criar o `venv`.)*
+
+---
+
+## Testes Automatizados
+
+```bash
+# Testes unitários do motor DSP estéreo em Rust
+cargo test --manifest-path audio_engine/Cargo.toml
+
+# Testes de IA, memória compartilhada e integração UDP com o binário Rust
+./vision_ai/venv/bin/python -m unittest discover -s vision_ai/tests -v
+```

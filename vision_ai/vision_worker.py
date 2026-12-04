@@ -20,6 +20,7 @@ import signal
 import socket
 import struct
 import sys
+import tempfile
 import time
 from typing import Dict, List, Optional
 
@@ -48,7 +49,11 @@ SHM_MAGIC = 0x41455448  # "AETH"
 HEADER_SIZE = 16
 FRAME_BYTES = CAM_W * CAM_H * 3
 SHM_TOTAL_BYTES = HEADER_SIZE + 2 * FRAME_BYTES
-DEFAULT_SHM_PATH = "/dev/shm/aethersynth_cam.shm" if os.path.isdir("/dev/shm") else "/tmp/aethersynth_cam.shm"
+DEFAULT_SHM_PATH = (
+    "/dev/shm/aethersynth_cam.shm"
+    if (sys.platform.startswith("linux") and os.path.isdir("/dev/shm"))
+    else os.path.join(tempfile.gettempdir(), "aethersynth_cam.shm")
+)
 
 SCALE_NAMES = list(SCALES.keys())
 CHROMATIC_NOTES = [60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72]
@@ -61,14 +66,15 @@ PAD_Y1 = 0.24
 
 
 class SharedCameraFrameWriter:
-    """Lock-free double-buffered RGB frame publisher via POSIX mmap."""
+    """Cross-platform lock-free double-buffered RGB frame publisher via mmap (Linux/macOS/Windows)."""
 
     def __init__(self, path: str = DEFAULT_SHM_PATH):
         self.path = path
         self.seq = 0
-        fd = os.open(self.path, os.O_CREAT | os.O_RDWR, 0o600)
+        flags = os.O_CREAT | os.O_RDWR | getattr(os, "O_BINARY", 0)
+        fd = os.open(self.path, flags, 0o600)
         os.ftruncate(fd, SHM_TOTAL_BYTES)
-        self.mm = mmap.mmap(fd, SHM_TOTAL_BYTES, mmap.MAP_SHARED, mmap.PROT_READ | mmap.PROT_WRITE)
+        self.mm = mmap.mmap(fd, SHM_TOTAL_BYTES, access=mmap.ACCESS_WRITE)
         os.close(fd)
         struct.pack_into("<IIII", self.mm, 0, SHM_MAGIC, CAM_W, CAM_H, 0)
 
@@ -212,7 +218,10 @@ def run_worker():
         running = False
 
     signal.signal(signal.SIGINT, handle_sig)
-    signal.signal(signal.SIGTERM, handle_sig)
+    if hasattr(signal, "SIGTERM"):
+        signal.signal(signal.SIGTERM, handle_sig)
+    if hasattr(signal, "SIGBREAK"):
+        signal.signal(signal.SIGBREAK, handle_sig)
 
     def ensure_camera(active: bool):
         nonlocal camera_error, last_cam_seq

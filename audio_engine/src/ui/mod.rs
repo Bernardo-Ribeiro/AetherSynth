@@ -432,7 +432,7 @@ impl eframe::App for AetherSynthApp {
         self.handle_keyboard_shortcuts(ctx, &snap, &mut actions);
 
         egui::CentralPanel::default()
-            .frame(egui::Frame::none().fill(theme::BG_OBSIDIAN))
+            .frame(egui::Frame::none().fill(theme::BG_VOID))
             .show(ctx, |ui| match self.screen {
                 AppScreen::MainMenu => screens::menu::draw_main_menu(ui, &snap, &mut actions),
                 AppScreen::HowToPlay => screens::how_to_play::draw_how_to_play(ui, &snap, &mut actions),

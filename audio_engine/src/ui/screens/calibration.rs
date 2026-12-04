@@ -3,9 +3,9 @@ use eframe::egui::{self, Align2, FontId, Pos2, Rect, Rounding, Sense, Stroke, Ui
 use crate::ui::camera_feed::CameraTextureFeed;
 use crate::ui::screens::stage::{fit_aspect_rect, paint_camera_surface, paint_hand_skeleton};
 use crate::ui::theme::{
-    paint_glass_rect, section_header, tactile_button, with_alpha, AMBER, BG_ELEVATED, BG_OBSIDIAN,
-    BG_SURFACE, BORDER_SUBTLE, CORAL_RED, EMERALD, ICE_BLUE, INDIGO, TEXT_MUTED, TEXT_PRIMARY,
-    TEXT_SECONDARY,
+    hud_button, paint_hud_grid, paint_hud_panel, section_header, with_alpha, AMBER,
+    BG_HUD_OVERLAY, BG_HUD_PANEL, BG_HUD_RECESSED, BG_HUD_SURFACE, BG_VOID, BtnIcon, ButtonVariant,
+    CORAL_RED, CYAN, EMERALD, INDIGO, TEXT_MUTED, TEXT_PRIMARY, TEXT_SECONDARY,
 };
 use crate::ui::widgets::paint_hand_sign_icon;
 use crate::ui::{AppAction, AppScreen, UiSnapshot};
@@ -19,47 +19,54 @@ pub fn draw_calibration(
     actions: &mut Vec<AppAction>,
 ) {
     let full = ui.max_rect();
-    ui.painter().rect_filled(full, Rounding::ZERO, BG_OBSIDIAN);
+    ui.painter().rect_filled(full, Rounding::ZERO, BG_VOID);
+    paint_hud_grid(ui.painter(), full, 44.0, 9);
 
     let cal = &snap.vision.calibration;
 
     // Top bar
     let top_rect = Rect::from_min_size(
         Pos2::new(full.min.x + 14.0, full.min.y + 10.0),
-        Vec2::new(full.width() - 28.0, 46.0),
+        Vec2::new(full.width() - 28.0, 48.0),
     );
-    paint_glass_rect(ui.painter(), top_rect, BG_SURFACE, BORDER_SUBTLE, 12.0);
+    paint_hud_panel(ui.painter(), top_rect, BG_HUD_PANEL, CYAN, 10.0, true);
 
     ui.allocate_new_ui(
-        egui::UiBuilder::new().max_rect(top_rect.shrink2(Vec2::new(10.0, 6.0))),
+        egui::UiBuilder::new()
+            .max_rect(top_rect.shrink2(Vec2::new(12.0, 6.0)))
+            .layout(egui::Layout::left_to_right(egui::Align::Center)),
         |ui| {
-            ui.horizontal_centered(|ui| {
-                if tactile_button(ui, "cal_back", "< MENU", Vec2::new(88.0, 32.0), ICE_BLUE, false)
-                    .clicked()
-                {
-                    actions.push(AppAction::SetScreen(AppScreen::MainMenu));
-                }
-                ui.add_space(10.0);
+            if hud_button(
+                ui,
+                "cal_back",
+                "MENU",
+                Vec2::new(82.0, 32.0),
+                CYAN,
+                false,
+                ButtonVariant::Ghost,
+                BtnIcon::ChevronLeft,
+            )
+            .clicked()
+            {
+                actions.push(AppAction::SetScreen(AppScreen::MainMenu));
+            }
+            ui.add_space(10.0);
+            ui.label(
+                egui::RichText::new("CALIBRACAO NEURAL // MLP 3D FEW-SHOT")
+                    .font(FontId::monospace(12.5))
+                    .color(TEXT_PRIMARY),
+            );
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let acc = (cal.val_accuracy * 100.0).round() as i32;
                 ui.label(
-                    egui::RichText::new("CALIBRACAO AO VIVO  •  REDE NEURAL MLP 3D")
-                        .font(FontId::proportional(15.0))
-                        .color(TEXT_PRIMARY)
-                        .strong(),
+                    egui::RichText::new(format!("ACURACIA // {}%", acc))
+                        .font(FontId::monospace(11.0))
+                        .color(EMERALD),
                 );
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let acc = (cal.val_accuracy * 100.0).round() as i32;
-                    ui.label(
-                        egui::RichText::new(format!("ACURACIA ATUAL: {}%", acc))
-                            .font(FontId::monospace(11.5))
-                            .color(EMERALD)
-                            .strong(),
-                    );
-                });
             });
         },
     );
 
-    // Main split: Central Camera (left/center) + Calibration Control Panel (right 310px)
     let body_top = top_rect.max.y + 12.0;
     let body_h = (full.max.y - body_top - 14.0).max(200.0);
     let side_w = 320.0_f32.min(full.width() * 0.34);
@@ -71,9 +78,8 @@ pub fn draw_calibration(
     let cam_rect = fit_aspect_rect(cam_container, 16.0 / 9.0);
     paint_camera_surface(ui.painter(), cam_rect, cam, snap, 0.0);
 
-    // Draw vector hand skeletons over camera
     for hand in &snap.vision.hands {
-        let col = if cal.recording { EMERALD } else { ICE_BLUE };
+        let col = if cal.recording { EMERALD } else { CYAN };
         paint_hand_skeleton(ui.painter(), cam_rect, &hand.landmarks, col);
     }
 
@@ -82,22 +88,23 @@ pub fn draw_calibration(
         Pos2::new(cam_rect.min.x + 16.0, cam_rect.max.y - 46.0),
         Vec2::new(cam_rect.width() - 32.0, 34.0),
     );
-    paint_glass_rect(
+    paint_hud_panel(
         ui.painter(),
         status_bar,
-        with_alpha(BG_SURFACE, 225),
-        if cal.recording { EMERALD } else { BORDER_SUBTLE },
-        10.0,
+        BG_HUD_OVERLAY,
+        if cal.recording { EMERALD } else { CYAN },
+        8.0,
+        false,
     );
     ui.painter().text(
-        Pos2::new(status_bar.min.x + 14.0, status_bar.center().y),
+        Pos2::new(status_bar.min.x + 16.0, status_bar.center().y),
         Align2::LEFT_CENTER,
         if cal.status.is_empty() {
             "Escolha uma classe no painel ao lado e clique em GRAVAR AMOSTRAS."
         } else {
             &cal.status
         },
-        FontId::proportional(12.5),
+        FontId::monospace(11.0),
         if cal.recording { EMERALD } else { TEXT_PRIMARY },
     );
 
@@ -106,65 +113,72 @@ pub fn draw_calibration(
         Pos2::new(full.max.x - side_w - 14.0, body_top),
         Vec2::new(side_w, body_h),
     );
-    paint_glass_rect(ui.painter(), panel_rect, BG_SURFACE, BORDER_SUBTLE, 14.0);
+    paint_hud_panel(ui.painter(), panel_rect, BG_HUD_PANEL, CYAN, 11.0, true);
 
     ui.allocate_new_ui(
-        egui::UiBuilder::new().max_rect(panel_rect.shrink(14.0)),
+        egui::UiBuilder::new()
+            .max_rect(panel_rect.shrink(14.0))
+            .layout(egui::Layout::top_down(egui::Align::LEFT)),
         |ui| {
-            section_header(ui, "SELECIONAR POSTURA DA MAO", ICE_BLUE);
+            section_header(ui, "POSTURA ALVO // CLASSE", CYAN);
             ui.add_space(6.0);
 
-            // Preview card of currently selected class
             let sel = cal.selected_cls.min(7);
             let (prev_r, _) =
                 ui.allocate_exact_size(Vec2::new(ui.available_width(), 92.0), Sense::hover());
-            paint_glass_rect(ui.painter(), prev_r, BG_ELEVATED, with_alpha(ICE_BLUE, 120), 12.0);
+            paint_hud_panel(ui.painter(), prev_r, BG_HUD_SURFACE, CYAN, 8.0, false);
             paint_hand_sign_icon(
                 ui.painter(),
                 Pos2::new(prev_r.min.x + 48.0, prev_r.center().y),
-                36.0,
+                34.0,
                 sel,
                 "up",
-                ICE_BLUE,
+                CYAN,
                 cal.recording,
             );
             ui.painter().text(
                 Pos2::new(prev_r.min.x + 96.0, prev_r.center().y - 12.0),
                 Align2::LEFT_CENTER,
-                format!("Classe {}: {}", sel, SHAPE_NAMES[sel]),
-                FontId::proportional(16.0),
+                format!("0{} // {}", sel, SHAPE_NAMES[sel].to_uppercase()),
+                FontId::monospace(14.0),
                 TEXT_PRIMARY,
             );
             let count = cal.sample_counts.get(sel).copied().unwrap_or(0);
             ui.painter().text(
                 Pos2::new(prev_r.min.x + 96.0, prev_r.center().y + 12.0),
                 Align2::LEFT_CENTER,
-                format!("Amostras salvas: {}", count),
-                FontId::monospace(11.0),
+                format!("SAMPLES: {}", count),
+                FontId::monospace(10.5),
                 TEXT_MUTED,
             );
 
             ui.add_space(10.0);
 
-            // 8 Class Buttons in 2x4 Grid
-            let btn_w = (ui.available_width() - 8.0) * 0.5;
+            let sp = ui.spacing().item_spacing.x;
+            let btn_w = (ui.available_width() - sp) * 0.5;
             for row in 0..4 {
                 ui.horizontal(|ui| {
                     for col_i in 0..2 {
                         let idx = row * 2 + col_i;
                         let cnt = cal.sample_counts.get(idx).copied().unwrap_or(0);
                         let lbl = if cnt > 0 {
-                            format!("{} ({})", SHAPE_NAMES[idx], cnt)
+                            format!("{} [{}]", SHAPE_NAMES[idx].to_uppercase(), cnt)
                         } else {
-                            SHAPE_NAMES[idx].to_string()
+                            SHAPE_NAMES[idx].to_uppercase()
                         };
-                        if tactile_button(
+                        if hud_button(
                             ui,
                             &format!("cal_cls_{}", idx),
                             &lbl,
-                            Vec2::new(btn_w, 34.0),
-                            ICE_BLUE,
+                            Vec2::new(btn_w, 32.0),
+                            CYAN,
                             sel == idx,
+                            if sel == idx {
+                                ButtonVariant::Primary
+                            } else {
+                                ButtonVariant::Tactical
+                            },
+                            BtnIcon::None,
                         )
                         .clicked()
                         {
@@ -176,35 +190,38 @@ pub fn draw_calibration(
 
             ui.add_space(14.0);
 
-            // Recording Progress Bar
+            // Segmented recording progress bar
             let target = cal.rec_target.max(1);
             let prog = (cal.rec_count as f32 / target as f32).clamp(0.0, 1.0);
             let (pbar, _) =
                 ui.allocate_exact_size(Vec2::new(ui.available_width(), 12.0), Sense::hover());
-            ui.painter().rect_filled(pbar, Rounding::same(6.0), BG_ELEVATED);
+            ui.painter().rect_filled(pbar, Rounding::ZERO, BG_HUD_RECESSED);
             if prog > 0.0 {
                 ui.painter().rect_filled(
                     Rect::from_min_size(pbar.min, Vec2::new(pbar.width() * prog, pbar.height())),
-                    Rounding::same(6.0),
+                    Rounding::ZERO,
                     EMERALD,
                 );
             }
-            ui.painter().rect_stroke(pbar, Rounding::same(6.0), Stroke::new(1.0_f32, BORDER_SUBTLE));
+            ui.painter()
+                .rect_stroke(pbar, Rounding::ZERO, Stroke::new(1.0_f32, with_alpha(CYAN, 75)));
 
             ui.add_space(12.0);
 
             let full_w = ui.available_width();
-            if tactile_button(
+            if hud_button(
                 ui,
                 "cal_rec_btn",
                 if cal.recording {
                     "GRAVANDO AMOSTRAS..."
                 } else {
-                    "● GRAVAR 30 AMOSTRAS"
+                    "GRAVAR 30 AMOSTRAS"
                 },
-                Vec2::new(full_w, 40.0),
+                Vec2::new(full_w, 38.0),
                 if cal.recording { EMERALD } else { CORAL_RED },
                 cal.recording,
+                ButtonVariant::Primary,
+                BtnIcon::RecordDot,
             )
             .clicked()
             {
@@ -212,13 +229,15 @@ pub fn draw_calibration(
             }
 
             ui.add_space(6.0);
-            if tactile_button(
+            if hud_button(
                 ui,
                 "cal_train_btn",
                 "TREINAR REDE MLP",
-                Vec2::new(full_w, 38.0),
+                Vec2::new(full_w, 36.0),
                 EMERALD,
                 false,
+                ButtonVariant::Tactical,
+                BtnIcon::None,
             )
             .clicked()
             {
@@ -226,35 +245,39 @@ pub fn draw_calibration(
             }
 
             ui.add_space(6.0);
-            if tactile_button(
+            if hud_button(
                 ui,
                 "cal_reset_btn",
-                "RESTAURAR MODELO PADRAO",
-                Vec2::new(full_w, 34.0),
+                "RESTAURAR PADRAO",
+                Vec2::new(full_w, 32.0),
                 AMBER,
                 false,
+                ButtonVariant::Ghost,
+                BtnIcon::None,
             )
             .clicked()
             {
                 actions.push(AppAction::CalReset);
             }
 
-            ui.add_space(12.0);
+            ui.add_space(10.0);
             ui.label(
                 egui::RichText::new(
-                    "Dica: gire ligeiramente o pulso durante a gravacao para melhorar a invariancia 3D.",
+                    "Dica: gire ligeiramente o pulso durante a captura para aumentar a invariancia 3D.",
                 )
                 .font(FontId::proportional(11.0))
                 .color(TEXT_SECONDARY),
             );
-            ui.add_space(4.0);
-            if tactile_button(
+            ui.add_space(6.0);
+            if hud_button(
                 ui,
                 "cal_go_stage",
-                "IR PARA O PALCO →",
-                Vec2::new(full_w, 36.0),
+                "IR PARA O PALCO",
+                Vec2::new(full_w, 34.0),
                 INDIGO,
                 false,
+                ButtonVariant::Primary,
+                BtnIcon::ArrowRight,
             )
             .clicked()
             {
