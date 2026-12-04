@@ -1,0 +1,204 @@
+use serde::{Deserialize, Serialize};
+
+/// Commands accepted on the Rust Audio/Vision UDP socket (default 127.0.0.1:8765).
+/// Fully backward-compatible with existing Python AudioEngineClient & tests.
+#[derive(Debug, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum AudioCommand {
+    NoteOn {
+        note: u8,
+        #[serde(default = "default_velocity")]
+        velocity: f32,
+    },
+    NoteOff {
+        note: u8,
+    },
+    ChordOn {
+        root: u8,
+        #[serde(default)]
+        quality: String,
+        notes: Vec<u8>,
+        #[serde(default = "default_velocity")]
+        velocity: f32,
+    },
+    ChordOff,
+    Pulse {
+        #[serde(default = "default_velocity")]
+        velocity: f32,
+    },
+    LoopToggle,
+    LoopClear,
+    AllNotesOff,
+    Modulate {
+        #[serde(default)]
+        cutoff: Option<f32>,
+        #[serde(default)]
+        pitch_bend: Option<f32>,
+        #[serde(default)]
+        volume: Option<f32>,
+        #[serde(default)]
+        resonance: Option<f32>,
+        #[serde(default)]
+        bpm: Option<f32>,
+        #[serde(default)]
+        morph: Option<f32>,
+        #[serde(default)]
+        reverb_mix: Option<f32>,
+        #[serde(default)]
+        delay_mix: Option<f32>,
+    },
+    SetWaveform {
+        waveform: String,
+    },
+    SetInstrument {
+        #[serde(default = "default_slot")]
+        slot: String, // "live" | "chord"
+        instrument: String,
+    },
+    /// Telemetry packet sent from the Python Vision AI worker to the Rust GPU UI
+    VisionState(VisionStatePacket),
+    Ping,
+}
+
+fn default_velocity() -> f32 {
+    0.85
+}
+
+fn default_slot() -> String {
+    "live".to_string()
+}
+
+#[allow(dead_code)]
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct HandTelemetry {
+    pub is_right: bool,
+    pub landmarks: Vec<[f32; 2]>, // 21 normalized (x, y) coords in [0..1]
+    #[serde(default)]
+    pub openness: f32,
+    #[serde(default)]
+    pub pinch: f32,
+}
+
+#[allow(dead_code)]
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct ChordDetTelemetry {
+    pub shape_name: String,
+    pub chord_label: String,
+    pub short_label: String,
+    pub confidence: f32,
+    pub arrow_dir: String, // "up" | "down" | "right" | "left" | "none"
+    pub root_pc: Option<u8>,
+    pub is_minor: bool,
+}
+
+#[allow(dead_code)]
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct DetectedKeyTelemetry {
+    pub key_name: String,
+    pub short_key: String,
+    pub confidence: f32,
+    pub locked: bool,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct TrainingStepTelemetry {
+    pub cifra: String,
+    pub shape_idx: usize,
+    pub shape_hint: String,
+    pub arrow_dir: String,
+}
+
+#[allow(dead_code)]
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct TrainingTelemetry {
+    pub active: bool,
+    pub song_title: String,
+    pub phase: String, // "WAITING" | "CELEBRATING"
+    pub current_step: usize,
+    pub steps: Vec<String>,
+    pub display_step: Option<TrainingStepTelemetry>,
+    pub score: i32,
+    pub accuracy: i32,
+    pub streak: i32,
+    pub feedback_message: String,
+    pub feedback_type: String,
+    pub celebration_progress: f32,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct CalibrationTelemetry {
+    pub selected_cls: usize,
+    pub recording: bool,
+    pub rec_count: usize,
+    pub rec_target: usize,
+    pub status: String,
+    pub val_accuracy: f32,
+    pub sample_counts: Vec<usize>,
+}
+
+#[allow(dead_code)]
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct VisionStatePacket {
+    #[serde(default)]
+    pub cam_fps: f32,
+    #[serde(default)]
+    pub camera_ready: bool,
+    #[serde(default)]
+    pub camera_error: Option<String>,
+    #[serde(default)]
+    pub hands: Vec<HandTelemetry>,
+    #[serde(default)]
+    pub right_mode: String, // "CHORD" | "MELODY"
+    #[serde(default)]
+    pub free_play: bool,
+    #[serde(default)]
+    pub scale_name: String,
+    #[serde(default)]
+    pub scale_notes: Vec<u8>,
+    #[serde(default)]
+    pub scale_labels: Vec<String>,
+    #[serde(default)]
+    pub active_note: Option<u8>,
+    #[serde(default)]
+    pub active_chord_tones: Vec<u8>,
+    #[serde(default)]
+    pub chord_det: Option<ChordDetTelemetry>,
+    #[serde(default)]
+    pub detected_key: Option<DetectedKeyTelemetry>,
+    #[serde(default)]
+    pub pulse_glow: f32,
+    #[serde(default)]
+    pub training: TrainingTelemetry,
+    #[serde(default)]
+    pub calibration: CalibrationTelemetry,
+    #[serde(default)]
+    pub mirror_chords: Vec<MirrorChordItem>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct MirrorChordItem {
+    pub start_beat: f32,
+    pub duration_beats: f32,
+    pub short_label: String,
+}
+
+/// Control messages sent from Rust GPU UI -> Python Vision AI worker (UDP 127.0.0.1:8766)
+#[derive(Debug, Clone, Serialize)]
+#[serde(tag = "cmd", rename_all = "snake_case")]
+pub enum VisionControlCmd {
+    SetScreen { screen: String }, // "MAIN_MENU" | "HOW_TO_PLAY" | "CALIBRATION" | "STAGE"
+    SetRightMode { mode: String }, // "CHORD" | "MELODY"
+    SetFreePlay { enabled: bool },
+    CycleScale,
+    LoopToggle,
+    LoopClear,
+    TrainingToggle,
+    TrainingStart { song_idx: usize },
+    TrainingNext,
+    TrainingStop,
+    CalSelect { cls: usize },
+    CalRecord,
+    CalTrain,
+    CalReset,
+    Shutdown,
+}

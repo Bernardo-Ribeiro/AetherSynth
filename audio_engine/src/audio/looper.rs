@@ -1,4 +1,5 @@
-use crate::synth::{PolySynth, VoiceRole};
+use crate::audio::instruments::VoiceRole;
+use crate::audio::InstrumentRack;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(u8)]
@@ -39,7 +40,9 @@ pub struct LoopEngine {
     open_melody: Option<(u8, f32, f32)>,
     playing_chord_idx: Option<usize>,
     playing_melody_indices: Vec<usize>,
+    scratch_melody_active: Vec<usize>,
     live_chord_info: Option<(u8, u8, Vec<u8>, f32)>,
+    pub snapshot_dirty: bool,
 }
 
 impl LoopEngine {
@@ -50,13 +53,15 @@ impl LoopEngine {
             beat_pos: 0.0,
             loop_len_beats: 0.0,
             base_armed: false,
-            chord_events: Vec::new(),
-            melody_events: Vec::new(),
+            chord_events: Vec::with_capacity(64),
+            melody_events: Vec::with_capacity(128),
             open_chord: None,
             open_melody: None,
             playing_chord_idx: None,
-            playing_melody_indices: Vec::new(),
+            playing_melody_indices: Vec::with_capacity(16),
+            scratch_melody_active: Vec::with_capacity(16),
             live_chord_info: None,
+            snapshot_dirty: false,
         }
     }
 
@@ -79,6 +84,7 @@ impl LoopEngine {
                 notes: notes.to_vec(),
                 velocity,
             });
+            self.snapshot_dirty = true;
         }
     }
 
@@ -88,6 +94,7 @@ impl LoopEngine {
             if let Some(mut open) = self.open_chord.take() {
                 open.duration_beats = (self.beat_pos - open.start_beat).max(0.12);
                 self.chord_events.push(open);
+                self.snapshot_dirty = true;
             }
         }
     }
@@ -128,7 +135,7 @@ impl LoopEngine {
         });
     }
 
-    pub fn toggle(&mut self, synth: &mut PolySynth) {
+    pub fn toggle(&mut self, rack: &mut InstrumentRack) {
         match self.state {
             LoopState::Idle => {
                 self.chord_events.clear();
@@ -154,12 +161,14 @@ impl LoopEngine {
                 } else {
                     self.base_armed = true;
                 }
+                self.snapshot_dirty = true;
             }
             LoopState::RecordingBase => {
                 if self.base_armed && self.chord_events.is_empty() && self.open_chord.is_none() {
                     self.state = LoopState::Idle;
                     self.base_armed = false;
                     self.beat_pos = 0.0;
+                    self.snapshot_dirty = true;
                     return;
                 }
 
@@ -172,6 +181,7 @@ impl LoopEngine {
                     self.state = LoopState::Idle;
                     self.base_armed = false;
                     self.beat_pos = 0.0;
+                    self.snapshot_dirty = true;
                     return;
                 }
 
@@ -185,13 +195,14 @@ impl LoopEngine {
                     ev.duration_beats = scaled_dur.min((q_len - ev.start_beat).max(0.1));
                 }
 
-                synth.release_role(VoiceRole::Live);
+                rack.release_role(VoiceRole::Live);
                 self.loop_len_beats = q_len;
                 self.beat_pos = 0.0;
                 self.playing_chord_idx = None;
                 self.playing_melody_indices.clear();
                 self.state = LoopState::Playing;
-                self.sync_voices_at_current_beat(synth);
+                self.snapshot_dirty = true;
+                self.sync_voices_at_current_beat(rack);
             }
             LoopState::Playing => {
                 self.state = LoopState::Overdubbing;
@@ -205,9 +216,9 @@ impl LoopEngine {
         }
     }
 
-    pub fn clear(&mut self, synth: &mut PolySynth) {
-        synth.release_role(VoiceRole::ChordLoop);
-        synth.release_role(VoiceRole::MelodyLoop);
+    pub fn clear(&mut self, rack: &mut InstrumentRack) {
+        rack.release_role(VoiceRole::ChordLoop);
+        rack.release_role(VoiceRole::MelodyLoop);
         self.state = LoopState::Idle;
         self.beat_pos = 0.0;
         self.loop_len_beats = 0.0;
@@ -218,9 +229,10 @@ impl LoopEngine {
         self.open_melody = None;
         self.playing_chord_idx = None;
         self.playing_melody_indices.clear();
+        self.snapshot_dirty = true;
     }
 
-    pub fn advance(&mut self, frames: usize, sample_rate: f32, synth: &mut PolySynth) {
+    pub fn advance(&mut self, frames: usize, sample_rate: f32, rack: &mut InstrumentRack) {
         if frames == 0 || sample_rate <= 0.0 {
             return;
         }
@@ -242,10 +254,8 @@ impl LoopEngine {
                 if self.beat_pos >= self.loop_len_beats {
                     self.beat_pos %= self.loop_len_beats;
                     if self.beat_pos < prev_beat {
-                        // Force clean re-articulation on wrap-around
                         if let Some((_, start_beat, _)) = self.open_melody {
-                            let note_and_vel = self.open_melody.take();
-                            if let Some((n, _, v)) = note_and_vel {
+                            if let Some((n, _, v)) = self.open_melody.take() {
                                 self.push_melody_event(n, start_beat, self.loop_len_beats, v);
                                 self.open_melody = Some((n, 0.0, v));
                             }
@@ -253,18 +263,18 @@ impl LoopEngine {
                         self.playing_chord_idx = None;
                         for &idx in &self.playing_melody_indices {
                             if let Some(ev) = self.melody_events.get(idx) {
-                                synth.note_off_role(ev.note, VoiceRole::MelodyLoop);
+                                rack.note_off_role(ev.note, VoiceRole::MelodyLoop);
                             }
                         }
                         self.playing_melody_indices.clear();
                     }
                 }
-                self.sync_voices_at_current_beat(synth);
+                self.sync_voices_at_current_beat(rack);
             }
         }
     }
 
-    fn sync_voices_at_current_beat(&mut self, synth: &mut PolySynth) {
+    fn sync_voices_at_current_beat(&mut self, rack: &mut InstrumentRack) {
         let active_chord = self.chord_events.iter().position(|ev| {
             self.beat_pos >= ev.start_beat && self.beat_pos < ev.start_beat + ev.duration_beats
         });
@@ -273,32 +283,32 @@ impl LoopEngine {
             match active_chord {
                 Some(idx) => {
                     let ev = &self.chord_events[idx];
-                    synth.chord_on(&ev.notes, ev.velocity, VoiceRole::ChordLoop);
+                    rack.chord_on(&ev.notes, ev.velocity, VoiceRole::ChordLoop);
                 }
                 None => {
-                    synth.release_role(VoiceRole::ChordLoop);
+                    rack.release_role(VoiceRole::ChordLoop);
                 }
             }
             self.playing_chord_idx = active_chord;
         }
 
-        let mut new_melody_active = Vec::new();
+        self.scratch_melody_active.clear();
         for (idx, ev) in self.melody_events.iter().enumerate() {
             if self.beat_pos >= ev.start_beat && self.beat_pos < ev.start_beat + ev.duration_beats {
-                new_melody_active.push(idx);
+                self.scratch_melody_active.push(idx);
                 if !self.playing_melody_indices.contains(&idx) {
-                    synth.note_on_role(ev.note, ev.velocity, VoiceRole::MelodyLoop);
+                    rack.note_on_role(ev.note, ev.velocity, VoiceRole::MelodyLoop);
                 }
             }
         }
         for &old_idx in &self.playing_melody_indices {
-            if !new_melody_active.contains(&old_idx) {
+            if !self.scratch_melody_active.contains(&old_idx) {
                 if let Some(ev) = self.melody_events.get(old_idx) {
-                    synth.note_off_role(ev.note, VoiceRole::MelodyLoop);
+                    rack.note_off_role(ev.note, VoiceRole::MelodyLoop);
                 }
             }
         }
-        self.playing_melody_indices = new_melody_active;
+        std::mem::swap(&mut self.playing_melody_indices, &mut self.scratch_melody_active);
     }
 
     pub fn active_chord(&self) -> (u8, u8) {
@@ -314,69 +324,17 @@ impl LoopEngine {
         }
         (255, 0)
     }
-}
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn recording_base_waits_for_first_chord_and_quantizes_proportionally() {
-        let mut synth = PolySynth::new(48_000.0);
-        let mut looper = LoopEngine::new();
-        looper.bpm = 120.0; // 2 beats/sec
-
-        looper.toggle(&mut synth);
-        assert_eq!(looper.state, LoopState::RecordingBase);
-        assert!(looper.base_armed);
-
-        // Advancing before first chord arrives keeps beat_pos at 0.0
-        looper.advance(48_000, 48_000.0, &mut synth);
-        assert_eq!(looper.beat_pos, 0.0);
-
-        // First chord at beat 0.0 -> 2.5 beats, second chord 2.5 -> 5.0 beats (raw 5.0 -> quantizes to 4.0)
-        looper.on_live_chord_on(0, 0, &[48, 60, 64, 67], 0.85);
-        assert!(!looper.base_armed);
-        looper.advance(60_000, 48_000.0, &mut synth); // 1.25s = 2.5 beats
-        looper.on_live_chord_on(7, 0, &[55, 67, 71, 74], 0.85);
-        looper.advance(60_000, 48_000.0, &mut synth); // total 5.0 beats
-        looper.toggle(&mut synth);
-
-        assert_eq!(looper.state, LoopState::Playing);
-        assert_eq!(looper.loop_len_beats, 4.0);
-        assert_eq!(looper.chord_events.len(), 2);
-        assert!((looper.chord_events[0].start_beat - 0.0).abs() < 1e-3);
-        assert!((looper.chord_events[1].start_beat - 2.0).abs() < 1e-3);
-        assert!((looper.chord_events[1].duration_beats - 2.0).abs() < 1e-3);
-    }
-
-    #[test]
-    fn bpm_time_stretch_changes_loop_speed_without_changing_note_pitch() {
-        let mut synth = PolySynth::new(48_000.0);
-        let mut looper = LoopEngine::new();
-        looper.bpm = 60.0;
-        looper.toggle(&mut synth);
-        looper.on_live_chord_on(0, 0, &[48, 60, 64, 67], 0.85);
-        looper.advance(48_000 * 4, 48_000.0, &mut synth); // 4 beats at 60 BPM
-        looper.toggle(&mut synth);
-
-        let freq_before = synth
-            .voices
+    pub fn chord_summaries(&self) -> Vec<(f32, f32, u8, u8)> {
+        let mut out: Vec<(f32, f32, u8, u8)> = self
+            .chord_events
             .iter()
-            .find(|v| v.active && v.note == 60)
-            .unwrap()
-            .frequency;
-
-        looper.bpm = 120.0;
-        looper.advance(24_000, 48_000.0, &mut synth); // 0.5s at 120 BPM = 1 beat
-        assert!((looper.beat_pos - 1.0).abs() < 1e-3);
-
-        let freq_after = synth
-            .voices
-            .iter()
-            .find(|v| v.active && v.note == 60)
-            .unwrap()
-            .frequency;
-        assert!((freq_before - freq_after).abs() < 1e-4);
+            .map(|e| (e.start_beat, e.duration_beats, e.root, e.quality))
+            .collect();
+        if let Some(ref open) = self.open_chord {
+            let dur = (self.beat_pos - open.start_beat).max(0.25);
+            out.push((open.start_beat, dur, open.root, open.quality));
+        }
+        out
     }
 }

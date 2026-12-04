@@ -1,43 +1,42 @@
 #!/usr/bin/env bash
+set -euo pipefail
 
 # Diretório base do projeto
 PROJECT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 RUST_BIN="$PROJECT_DIR/audio_engine/target/release/audio_engine"
 PYTHON_VENV="$PROJECT_DIR/vision_ai/venv/bin/python"
-PYTHON_MAIN="$PROJECT_DIR/vision_ai/main.py"
+VISION_WORKER="$PROJECT_DIR/vision_ai/vision_worker.py"
 
-echo "=========================================================="
-echo "  Iniciando AetherSynth (Rust DSP + Python Vision HUD)"
-echo "=========================================================="
+CARGO_BIN="$(command -v cargo || echo "$HOME/.cargo/bin/cargo")"
 
-# 1. Cargo recompila apenas quando o código do motor mudou.
-echo "[INFO] Verificando motor de audio Rust..."
-if ! (cd "$PROJECT_DIR/audio_engine" && "$HOME/.cargo/bin/cargo" build --release); then
-    echo "[ERRO] Nao foi possivel compilar o motor de audio."
+echo "=================================================================="
+echo "  AetherSynth — GPU Stage Cockpit + Stereo Multi-Instrument DSP"
+echo "=================================================================="
+
+# 1. Compila o app Rust (Áudio Lock-Free Estéreo + UI GPU egui/eframe)
+echo "[INFO] Compilando AetherSynth Rust DSP & GPU Cockpit..."
+if ! (cd "$PROJECT_DIR/audio_engine" && "$CARGO_BIN" build --release); then
+    echo "[ERRO] Nao foi possivel compilar o motor Rust."
     exit 1
 fi
 
-# 2. Inicia o motor de áudio Rust em background
-echo "[INFO] Iniciando Rust Audio Engine..."
-"$RUST_BIN" &
-RUST_PID=$!
+# 2. Inicia o Python Vision AI Worker em modo headless (camera 640x360 -> shm GPU)
+echo "[INFO] Iniciando Python Vision AI Worker (headless, 640x360 @ 60 FPS)..."
+"$PYTHON_VENV" "$VISION_WORKER" &
+VISION_PID=$!
 
-# Função para garantir que o processo Rust seja encerrado ao sair
 cleanup() {
     echo ""
-    echo "[INFO] Encerrando Rust Audio Engine (PID: $RUST_PID)..."
-    kill $RUST_PID 2>/dev/null
-    wait $RUST_PID 2>/dev/null
-    echo "[OK] Sistema finalizado com sucesso."
+    echo "[INFO] Encerrando Python Vision AI Worker (PID: $VISION_PID)..."
+    kill "$VISION_PID" 2>/dev/null || true
+    wait "$VISION_PID" 2>/dev/null || true
+    rm -f /dev/shm/aethersynth_cam.shm /tmp/aethersynth_cam.shm 2>/dev/null || true
+    echo "[OK] AetherSynth finalizado com sucesso."
 }
 trap cleanup EXIT INT TERM
 
-# Aguarda 0.5s para o socket UDP inicializar
-sleep 0.5
+sleep 0.3
 
-# Configuração do backend gráfico para compatibilidade e silenciamento de avisos Qt
-export QT_QPA_PLATFORM="xcb;wayland"
-
-# 3. Inicia a interface Python com visão computacional e HUD
-echo "[INFO] Iniciando Vision AI & Holographic HUD..."
-"$PYTHON_VENV" "$PYTHON_MAIN"
+# 3. Inicia o app nativo Rust GPU em primeiro plano
+echo "[INFO] Abrindo AetherSynth GPU Cockpit (resolucao nativa da tela)..."
+"$RUST_BIN"

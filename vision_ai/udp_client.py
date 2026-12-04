@@ -5,7 +5,7 @@ from typing import Dict, List, Optional
 
 
 class AudioEngineClient:
-    """Cliente UDP non-blocking para o Rust Lock-Free Audio & Loop Engine."""
+    """Cliente UDP non-blocking para o Rust Lock-Free Audio & GPU Engine."""
 
     def __init__(self, host: str = "127.0.0.1", port: int = 8765):
         self.host = host
@@ -25,7 +25,7 @@ class AudioEngineClient:
 
     def _send(self, payload: dict):
         try:
-            data = json.dumps(payload).encode("utf-8")
+            data = json.dumps(payload, separators=(",", ":")).encode("utf-8")
             self.sock.sendto(data, self.addr)
         except Exception:
             pass
@@ -67,6 +67,9 @@ class AudioEngineClient:
         volume: Optional[float] = None,
         resonance: Optional[float] = None,
         bpm: Optional[float] = None,
+        morph: Optional[float] = None,
+        reverb_mix: Optional[float] = None,
+        delay_mix: Optional[float] = None,
     ):
         payload: Dict[str, object] = {"type": "modulate"}
         if cutoff is not None:
@@ -79,10 +82,24 @@ class AudioEngineClient:
             payload["resonance"] = float(resonance)
         if bpm is not None:
             payload["bpm"] = float(bpm)
+        if morph is not None:
+            payload["morph"] = float(morph)
+        if reverb_mix is not None:
+            payload["reverb_mix"] = float(reverb_mix)
+        if delay_mix is not None:
+            payload["delay_mix"] = float(delay_mix)
         self._send(payload)
 
     def set_waveform(self, waveform: str):
         self._send({"type": "set_waveform", "waveform": waveform.lower()})
+
+    def set_instrument(self, slot: str, instrument: str):
+        self._send({"type": "set_instrument", "slot": slot.lower(), "instrument": instrument.lower()})
+
+    def send_vision_state(self, state: dict):
+        payload = {"type": "vision_state"}
+        payload.update(state)
+        self._send(payload)
 
     def ping(self):
         self._send({"type": "ping"})
