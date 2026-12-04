@@ -88,8 +88,8 @@ impl PluckVoice {
         }
         // Remove DC offset from excitation burst
         let mean: f32 = self.ring[..len].iter().sum::<f32>() / (len as f32);
-        for i in 0..len {
-            self.ring[i] -= mean;
+        for sample in &mut self.ring[..len] {
+            *sample -= mean;
         }
         self.energy = 1.0;
         self.active = true;
