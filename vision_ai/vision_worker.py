@@ -29,6 +29,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import cv2
 import numpy as np
 
+from academy import MozziAcademySession
 from gestures import (
     ChordDetection,
     ChordInterpreter,
@@ -41,7 +42,6 @@ from gestures import (
 from harmony_ai import HarmonyKeyDetector, chord_tones_for
 from rhythm import RhythmPulseDetector
 from tracker import HandData, HandTracker, ThreadedCamera
-from tutor import ChordProgressionGuide
 from udp_client import AudioEngineClient
 
 CAM_W, CAM_H = 640, 360
@@ -174,7 +174,7 @@ def run_worker():
     harmony_ai = HarmonyKeyDetector()
     rhythm_det = RhythmPulseDetector(initial_bpm=96.0)
     keyboard = HolographicVirtualKeyboard(scale_name=SCALE_NAMES[0])
-    guide = ChordProgressionGuide()
+    academy = MozziAcademySession()
     camera = ThreadedCamera(camera_index=0, width=CAM_W, height=CAM_H, fps=60)
 
     screen = "MAIN_MENU"
@@ -348,20 +348,33 @@ def run_worker():
                 elif cmd == "loop_clear":
                     trigger_loop_clear()
                 elif cmd == "training_toggle":
-                    if guide.is_active:
-                        guide.stop()
+                    if academy.active:
+                        academy.stop()
                     else:
                         release_live_outputs()
                         right_mode = "CHORD"
-                        guide.start_song(guide.active_song_idx)
+                        academy.start_lesson("song_pop")
+                        rhythm_det.bpm = float(academy.lesson.bpm)
+                        audio.modulate(bpm=float(academy.lesson.bpm))
                 elif cmd == "training_start":
                     release_live_outputs()
                     right_mode = "CHORD"
-                    guide.start_song(int(msg.get("song_idx", 0)))
+                    lesson_id = str(msg.get("lesson_id", "")).strip()
+                    if not lesson_id:
+                        idx = int(msg.get("song_idx", 0))
+                        fallback_songs = ["song_pop", "song_groove", "song_jazz", "song_epic"]
+                        lesson_id = fallback_songs[idx % len(fallback_songs)]
+                    academy.start_lesson(lesson_id)
+                    rhythm_det.bpm = float(academy.lesson.bpm)
+                    audio.modulate(bpm=float(academy.lesson.bpm))
                 elif cmd == "training_next":
-                    guide.next_song()
+                    release_live_outputs()
+                    right_mode = "CHORD"
+                    academy.start_next_lesson()
+                    rhythm_det.bpm = float(academy.lesson.bpm)
+                    audio.modulate(bpm=float(academy.lesson.bpm))
                 elif cmd == "training_stop":
-                    guide.stop()
+                    academy.stop()
                 elif cmd == "cal_select":
                     cal_selected_cls = int(msg.get("cls", 1)) % len(SHAPE_CLASSES)
                     cal_recording = False
@@ -420,32 +433,16 @@ def run_worker():
                 "locked": bool(detected_key.locked and not free_play),
             }
 
-        disp_step = guide.get_display_step()
-        training_dict = {
-            "active": bool(guide.is_active),
-            "song_title": guide.song.title,
-            "phase": guide.phase,
-            "current_step": int(guide.current_step),
-            "steps": [st.cifra for st in guide.song.steps],
-            "display_step": (
-                {
-                    "cifra": disp_step.cifra,
-                    "shape_idx": int(disp_step.shape_idx),
-                    "shape_hint": disp_step.shape_hint,
-                    "arrow_dir": disp_step.arrow_dir,
-                }
-                if disp_step is not None
-                else None
-            ),
-            "score": int(guide.score),
-            "accuracy": int(guide.get_accuracy()),
-            "streak": int(guide.streak),
-            "feedback_message": guide.feedback_message,
-            "feedback_type": guide.feedback_type,
-            "celebration_progress": round(float(guide.celebration_progress(now)), 3),
-        }
+        training_dict = academy.to_telemetry(now)
 
         cal_counts = classifier.user_sample_counts()
+        if isinstance(cal_counts, dict):
+            sample_counts_out = [int(cal_counts.get(i, 0)) for i in range(len(SHAPE_CLASSES))]
+        else:
+            sample_counts_out = [
+                int(cal_counts[i]) if i < len(cal_counts) else 0
+                for i in range(len(SHAPE_CLASSES))
+            ]
         calibration_dict = {
             "selected_cls": int(cal_selected_cls),
             "recording": bool(cal_recording),
@@ -453,7 +450,7 @@ def run_worker():
             "rec_target": int(cal_rec_target),
             "status": cal_status,
             "val_accuracy": round(float(classifier.val_accuracy), 4),
-            "sample_counts": [int(cal_counts.get(i, 0)) for i in range(len(SHAPE_CLASSES))],
+            "sample_counts": sample_counts_out,
         }
 
         mirror_out = [
@@ -533,7 +530,7 @@ def run_worker():
                                 cal_status = f"{cal_rec_target} amostras salvas p/ {SHAPE_CLASSES[cal_selected_cls]}. Clique TREINAR."
                     else:
                         # STAGE
-                        guide.tick(now)
+                        academy.tick(now)
                         if local_loop_state == "recording_base" and not local_base_armed:
                             local_beat_accum += (now - local_last_tick) * (rhythm_det.bpm / 60.0)
                         local_last_tick = now
@@ -565,8 +562,6 @@ def run_worker():
 
                             det = chord_interp.update(right_hand)
                             last_chord_det = det
-                            if guide.is_active:
-                                guide.observe_chord(det, now=now)
                             new_key = (det.root_pc, det.is_minor) if (det is not None and det.root_pc is not None) else None
 
                             if new_key != active_chord_key:
@@ -606,8 +601,11 @@ def run_worker():
                                 active_note = hit_note
 
                         # Left Hand: Cutoff (openness) + Pitch Bend (vertical w/ deadzone) + Tap-Tempo Pulse
+                        left_pulsed = False
+                        left_cutoff_obs: Optional[float] = None
                         if left_hand is not None:
                             cutoff = float(np.clip(left_hand.openness, 0.05, 1.0))
+                            left_cutoff_obs = cutoff
                             norm_y = left_hand.landmarks_norm[9][1]
                             raw_pb = (0.5 - norm_y) * 4.0
                             if abs(raw_pb) < 0.32:
@@ -616,6 +614,7 @@ def run_worker():
                                 pitch_bend = float(np.clip(raw_pb, -2.0, 2.0))
 
                             pulsed, pulse_vel, bpm_updated, cur_bpm = rhythm_det.update(left_hand.palm_vy, now=now)
+                            left_pulsed = pulsed
                             if pulsed:
                                 audio.pulse(velocity=pulse_vel)
                             if bpm_updated:
@@ -630,12 +629,20 @@ def run_worker():
                                 pitch_bend *= 0.75
                                 audio.modulate(pitch_bend=pitch_bend)
 
+                        if academy.active:
+                            academy.observe(
+                                chord_det=last_chord_det if right_mode == "CHORD" else None,
+                                left_cutoff=left_cutoff_obs,
+                                left_pulsed=left_pulsed,
+                                now=now,
+                            )
+
                     audio.send_vision_state(build_vision_packet(now, hands, right_hand))
                     last_state_pub = now
                 else:
                     # Publish heartbeat/state even if camera is offline or waiting for next frame
                     if now - last_state_pub >= 0.12:
-                        guide.tick(now)
+                        academy.tick(now)
                         audio.send_vision_state(build_vision_packet(now, [], None))
                         last_state_pub = now
                     time.sleep(0.004)

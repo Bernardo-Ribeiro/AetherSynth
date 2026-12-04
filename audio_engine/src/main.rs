@@ -1,5 +1,6 @@
 mod audio;
 mod audio_runtime;
+mod game;
 mod protocol;
 mod ui;
 

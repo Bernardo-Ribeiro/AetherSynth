@@ -1,6 +1,8 @@
 pub mod camera_feed;
 pub mod logo;
+pub mod mozzi3d;
 pub mod screens;
+pub mod shapes;
 pub mod theme;
 pub mod widgets;
 
@@ -14,12 +16,15 @@ use crate::audio::instruments::{InstrumentId, Waveform};
 use crate::audio::telemetry::{SharedTelemetry, SCOPE_LEN};
 use crate::audio::EngineEvent;
 use crate::audio_runtime::RuntimeHandles;
+use crate::game::profile::{AchievementId, LessonRewardSummary, PlayerProfile, ProfileStore};
 use crate::protocol::{VisionControlCmd, VisionStatePacket};
 use camera_feed::CameraTextureFeed;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AppScreen {
     MainMenu,
+    Academy,
+    Profile,
     HowToPlay,
     Calibration,
     Stage,
@@ -28,7 +33,7 @@ pub enum AppScreen {
 impl AppScreen {
     pub fn as_worker_str(self) -> &'static str {
         match self {
-            AppScreen::MainMenu => "MAIN_MENU",
+            AppScreen::MainMenu | AppScreen::Academy | AppScreen::Profile => "MAIN_MENU",
             AppScreen::HowToPlay => "HOW_TO_PLAY",
             AppScreen::Calibration => "CALIBRATION",
             AppScreen::Stage => "STAGE",
@@ -48,6 +53,8 @@ pub struct UiSnapshot {
     pub vision: VisionStatePacket,
     pub audio_device_name: String,
     pub buffer_mode: String,
+    pub profile: PlayerProfile,
+    pub active_reward: Option<LessonRewardSummary>,
 
     // Direct lock-free Rust audio telemetry
     pub cutoff: f32,
@@ -84,9 +91,11 @@ pub enum AppAction {
     LoopClear,
     AllNotesOff,
     TrainingToggle,
-    TrainingStart(usize),
+    TrainingStart(String),
     TrainingNext,
     TrainingStop,
+    DismissReward,
+    SetPlayerName(String),
     CalSelect(usize),
     CalRecord,
     CalTrain,
@@ -116,8 +125,14 @@ struct AetherSynthApp {
     ctrl_sock: UdpSocket,
     vision_ctrl_addr: String,
     camera_feed: CameraTextureFeed,
+    profile_store: ProfileStore,
     screen: AppScreen,
     panels: PanelState,
+    selected_lesson_id: String,
+    player_name_draft: String,
+    active_reward: Option<LessonRewardSummary>,
+    last_completion_seq: u32,
+    prev_loop_state: u8,
     started_at: Instant,
     last_frame_at: Instant,
     ui_fps: f32,
@@ -130,17 +145,25 @@ impl AetherSynthApp {
     fn new(handles: RuntimeHandles, vision_ctrl_addr: String) -> Self {
         let ctrl_sock = UdpSocket::bind("127.0.0.1:0").expect("bind ephemeral UDP ctrl socket");
         let _ = ctrl_sock.set_nonblocking(true);
+        let profile_store = ProfileStore::load_default();
+        let player_name_draft = profile_store.profile.player_name.clone();
         let now = Instant::now();
         let app = Self {
             handles,
             ctrl_sock,
             vision_ctrl_addr,
             camera_feed: CameraTextureFeed::new(),
+            profile_store,
             screen: AppScreen::MainMenu,
             panels: PanelState {
                 left_open: true,
                 right_open: true,
             },
+            selected_lesson_id: "ch1_l1".to_string(),
+            player_name_draft,
+            active_reward: None,
+            last_completion_seq: 0,
+            prev_loop_state: 0,
             started_at: now,
             last_frame_at: now,
             ui_fps: 60.0,
@@ -181,7 +204,33 @@ impl AetherSynthApp {
             Err(_) => (VisionStatePacket::default(), false),
         };
 
+        // Detect newly completed Academy Lesson / Song and award XP + Achievements + Leaderboard!
+        if vision.training.completion_seq > self.last_completion_seq {
+            self.last_completion_seq = vision.training.completion_seq;
+            let tr = &vision.training;
+            let rew = self.profile_store.profile.record_lesson_completion(
+                &tr.lesson_id,
+                &tr.lesson_title,
+                tr.score.max(0) as u32,
+                tr.accuracy.max(0) as u32,
+                tr.max_streak.max(0) as u32,
+                tr.chords_hit.max(0) as u32,
+                tr.hit_minor,
+                tr.hit_accidental,
+            );
+            self.profile_store.save();
+            self.active_reward = Some(rew);
+        }
+
         let tel = &self.handles.telemetry;
+        let loop_state = tel.loop_state.load(Ordering::Relaxed);
+        if self.prev_loop_state == 1 && loop_state == 2 {
+            if self.profile_store.profile.unlock_achievement(AchievementId::LoopMaster) {
+                self.profile_store.save();
+            }
+        }
+        self.prev_loop_state = loop_state;
+
         let peak_l = SharedTelemetry::load_f32(&tel.peak_l_bits);
         let peak_r = SharedTelemetry::load_f32(&tel.peak_r_bits);
         let mut scope = [0.0_f32; SCOPE_LEN];
@@ -194,6 +243,8 @@ impl AetherSynthApp {
             vision,
             audio_device_name: self.handles.audio_device_name.clone(),
             buffer_mode: self.handles.buffer_mode.clone(),
+            profile: self.profile_store.profile.clone(),
+            active_reward: self.active_reward.clone(),
             cutoff: SharedTelemetry::load_f32(&tel.cutoff_bits),
             pitch_bend: SharedTelemetry::load_f32(&tel.pitch_bend_bits),
             volume: SharedTelemetry::load_f32(&tel.volume_bits),
@@ -204,7 +255,7 @@ impl AetherSynthApp {
             delay_mix: SharedTelemetry::load_f32(&tel.delay_mix_bits),
             beat_pos: SharedTelemetry::load_f32(&tel.beat_pos_bits),
             loop_len_beats: SharedTelemetry::load_f32(&tel.loop_len_bits),
-            loop_state: tel.loop_state.load(Ordering::Relaxed),
+            loop_state,
             peak_l,
             peak_r,
             master_energy: peak_l.max(peak_r),
@@ -246,10 +297,11 @@ impl AetherSynthApp {
             match act {
                 AppAction::SetScreen(scr) => {
                     self.screen = scr;
+                    self.active_reward = None;
                     self.send_vision_cmd(&VisionControlCmd::SetScreen {
                         screen: scr.as_worker_str().to_string(),
                     });
-                    if scr == AppScreen::MainMenu {
+                    if matches!(scr, AppScreen::MainMenu | AppScreen::Academy | AppScreen::Profile) {
                         let _ = self.handles.event_tx.send(EngineEvent::AllNotesOff);
                     }
                 }
@@ -273,17 +325,30 @@ impl AetherSynthApp {
                 }
                 AppAction::TrainingToggle => {
                     self.panels.left_open = true;
+                    self.active_reward = None;
                     self.send_vision_cmd(&VisionControlCmd::TrainingToggle);
                 }
-                AppAction::TrainingStart(song_idx) => {
+                AppAction::TrainingStart(lesson_id) => {
                     self.panels.left_open = true;
-                    self.send_vision_cmd(&VisionControlCmd::TrainingStart { song_idx });
+                    self.active_reward = None;
+                    self.selected_lesson_id = lesson_id.clone();
+                    self.send_vision_cmd(&VisionControlCmd::TrainingStart { lesson_id });
                 }
                 AppAction::TrainingNext => {
+                    self.active_reward = None;
                     self.send_vision_cmd(&VisionControlCmd::TrainingNext);
                 }
                 AppAction::TrainingStop => {
+                    self.active_reward = None;
                     self.send_vision_cmd(&VisionControlCmd::TrainingStop);
+                }
+                AppAction::DismissReward => {
+                    self.active_reward = None;
+                }
+                AppAction::SetPlayerName(name) => {
+                    self.profile_store.profile.player_name = name.clone();
+                    self.player_name_draft = name;
+                    self.profile_store.save();
                 }
                 AppAction::CalSelect(cls) => {
                     self.send_vision_cmd(&VisionControlCmd::CalSelect { cls });
@@ -293,6 +358,13 @@ impl AetherSynthApp {
                 }
                 AppAction::CalTrain => {
                     self.send_vision_cmd(&VisionControlCmd::CalTrain);
+                    if self
+                        .profile_store
+                        .profile
+                        .unlock_achievement(AchievementId::NeuralCalibrator)
+                    {
+                        self.profile_store.save();
+                    }
                 }
                 AppAction::CalReset => {
                     self.send_vision_cmd(&VisionControlCmd::CalReset);
@@ -359,6 +431,7 @@ impl AetherSynthApp {
                 }
                 AppAction::Quit => {
                     let _ = self.handles.event_tx.send(EngineEvent::AllNotesOff);
+                    self.profile_store.save();
                     self.send_vision_cmd(&VisionControlCmd::Shutdown);
                     ctx.send_viewport_cmd(egui::ViewportCommand::Close);
                 }
@@ -366,11 +439,20 @@ impl AetherSynthApp {
         }
     }
 
-    fn handle_keyboard_shortcuts(&mut self, ctx: &egui::Context, snap: &UiSnapshot, actions: &mut Vec<AppAction>) {
-        // Zero animation, instant response for keyboard shortcuts (Design Engineering rule)
+    fn handle_keyboard_shortcuts(
+        &mut self,
+        ctx: &egui::Context,
+        snap: &UiSnapshot,
+        actions: &mut Vec<AppAction>,
+    ) {
+        if ctx.wants_keyboard_input() {
+            return;
+        }
         ctx.input(|i| {
             if i.key_pressed(egui::Key::Escape) {
-                if self.screen != AppScreen::MainMenu {
+                if self.active_reward.is_some() {
+                    actions.push(AppAction::DismissReward);
+                } else if self.screen != AppScreen::MainMenu {
                     actions.push(AppAction::SetScreen(AppScreen::MainMenu));
                 }
             }
@@ -415,7 +497,6 @@ impl eframe::App for AetherSynthApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.process_pending_auditions();
 
-        // Periodically sync current screen state in case the Python worker started slightly after Rust
         if self.last_screen_sync.elapsed() >= Duration::from_secs(1) {
             self.send_vision_cmd(&VisionControlCmd::SetScreen {
                 screen: self.screen.as_worker_str().to_string(),
@@ -435,23 +516,43 @@ impl eframe::App for AetherSynthApp {
             .frame(egui::Frame::none().fill(theme::BG_VOID))
             .show(ctx, |ui| match self.screen {
                 AppScreen::MainMenu => screens::menu::draw_main_menu(ui, &snap, &mut actions),
-                AppScreen::HowToPlay => screens::how_to_play::draw_how_to_play(ui, &snap, &mut actions),
-                AppScreen::Calibration => {
-                    screens::calibration::draw_calibration(ui, &snap, &self.camera_feed, &mut actions)
+                AppScreen::Academy => screens::academy::draw_academy(
+                    ui,
+                    &snap,
+                    &mut self.selected_lesson_id,
+                    &mut actions,
+                ),
+                AppScreen::Profile => screens::profile::draw_profile_screen(
+                    ui,
+                    &snap,
+                    &mut self.player_name_draft,
+                    &mut actions,
+                ),
+                AppScreen::HowToPlay => {
+                    screens::how_to_play::draw_how_to_play(ui, &snap, &mut actions)
                 }
-                AppScreen::Stage => {
-                    screens::stage::draw_stage(ui, &snap, &self.camera_feed, &mut self.panels, &mut actions)
-                }
+                AppScreen::Calibration => screens::calibration::draw_calibration(
+                    ui,
+                    &snap,
+                    &self.camera_feed,
+                    &mut actions,
+                ),
+                AppScreen::Stage => screens::stage::draw_stage(
+                    ui,
+                    &snap,
+                    &self.camera_feed,
+                    &mut self.panels,
+                    &mut actions,
+                ),
             });
 
         self.handle_actions(ctx, actions);
-
-        // Keep GPU rendering fluid at 60 FPS on Stage/Calibration/Menu
         ctx.request_repaint_after(Duration::from_millis(16));
     }
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
         let _ = self.handles.event_tx.send(EngineEvent::AllNotesOff);
+        self.profile_store.save();
         self.send_vision_cmd(&VisionControlCmd::Shutdown);
     }
 }
@@ -462,7 +563,7 @@ pub fn run_gpu_app(
 ) -> Result<(), Box<dyn std::error::Error>> {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_title("AetherSynth — Gestural Digital Performance Instrument")
+            .with_title("AetherSynth — Holographic Gestural Instrument & Mozzi Academy")
             .with_inner_size([1366.0, 820.0])
             .with_min_inner_size([960.0, 620.0]),
         vsync: true,

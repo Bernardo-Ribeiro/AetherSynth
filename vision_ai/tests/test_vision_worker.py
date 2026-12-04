@@ -135,6 +135,60 @@ class TestVisionWorkerAndStereoEngine(unittest.TestCase):
             proc.terminate()
             proc.wait(timeout=3)
 
+    def test_vision_worker_starts_and_streams_heartbeat_without_camera(self):
+        # Launch vision_worker in MAIN_MENU (camera standby) with isolated ports & SHM
+        worker_script = os.path.join(VISION_DIR, "vision_worker.py")
+        sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        sock.bind(("127.0.0.1", 0))
+        udp_port = sock.getsockname()[1]
+        ctrl_sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        ctrl_sock.bind(("127.0.0.1", 0))
+        ctrl_port = ctrl_sock.getsockname()[1]
+        ctrl_sock.close()
+
+        with tempfile.TemporaryDirectory() as d:
+            env = os.environ.copy()
+            env["AUDIO_PORT"] = str(udp_port)
+            env["VISION_CTRL_PORT"] = str(ctrl_port)
+            env["CAM_SHM_PATH"] = os.path.join(d, "test_worker.shm")
+
+            proc = subprocess.Popen(
+                [sys.executable, worker_script],
+                env=env,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+            )
+            try:
+                sock.settimeout(4.0)
+                received = None
+                deadline = time.monotonic() + 5.0
+                while time.monotonic() < deadline:
+                    if proc.poll() is not None:
+                        _, err = proc.communicate(timeout=2)
+                        self.fail(
+                            f"vision_worker crashed early ({proc.returncode}): {err.decode(errors='replace')}"
+                        )
+                    try:
+                        data, _ = sock.recvfrom(65536)
+                        pkt = json.loads(data.decode("utf-8"))
+                        if pkt.get("type") == "vision_state":
+                            received = pkt
+                            break
+                    except socket.timeout:
+                        continue
+                self.assertIsNotNone(received, "Did not receive vision_state heartbeat without camera")
+                self.assertIn("calibration", received)
+                self.assertEqual(len(received["calibration"]["sample_counts"]), 8)
+            finally:
+                sock.close()
+                if proc.poll() is None:
+                    proc.terminate()
+                    proc.wait(timeout=3)
+                if proc.stdout is not None:
+                    proc.stdout.close()
+                if proc.stderr is not None:
+                    proc.stderr.close()
+
 
 if __name__ == "__main__":
     unittest.main()

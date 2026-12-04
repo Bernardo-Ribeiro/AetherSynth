@@ -5,12 +5,16 @@ use eframe::egui::{
 use crate::audio::instruments::{InstrumentId, Waveform};
 use crate::ui::camera_feed::CameraTextureFeed;
 use crate::ui::logo::paint_brand_mark;
+use crate::ui::mozzi3d::{paint_mozzi_3d, paint_mozzi_speech_bubble, MozziMood};
+use crate::ui::screens::academy::paint_vector_star;
+use crate::ui::shapes::paint_parametric_diamond_field;
 use crate::ui::theme::{
     blend_opaque, chamfer_poly, ease_out_quint, hud_button, lerp_color, paint_btn_icon,
-    paint_hud_brackets, paint_hud_grid, paint_hud_panel, paint_radial_glow, rgba_pm,
-    section_header, segmented_toggle, with_alpha, AMBER, BG_HUD_ELEVATED, BG_HUD_OVERLAY,
-    BG_HUD_PANEL, BG_HUD_RECESSED, BG_HUD_SURFACE, BG_VOID, BtnIcon, ButtonVariant, CORAL_RED,
-    CYAN, CYAN_BRIGHT, EMERALD, INDIGO, TEXT_DIM, TEXT_MUTED, TEXT_PRIMARY, TEXT_SECONDARY,
+    paint_fui_callout, paint_fui_data_card, paint_hud_brackets, paint_hud_grid, paint_hud_panel,
+    paint_radial_glow, rgba_pm, section_header, segmented_toggle, with_alpha, AMBER,
+    BG_HUD_ELEVATED, BG_HUD_OVERLAY, BG_HUD_PANEL, BG_HUD_RECESSED, BG_HUD_SURFACE, BG_VOID,
+    BtnIcon, ButtonVariant, CORAL_RED, CYAN, CYAN_BRIGHT, EMERALD, INDIGO, TEXT_DIM, TEXT_MUTED,
+    TEXT_PRIMARY, TEXT_SECONDARY,
 };
 use crate::ui::widgets::{
     cutoff_radial_knob, hud_ruler_slider, paint_direction_arrow, paint_hand_sign_icon,
@@ -166,6 +170,7 @@ pub fn draw_stage(
     let full = ui.max_rect();
     ui.painter().rect_filled(full, Rounding::ZERO, BG_VOID);
     paint_hud_grid(ui.painter(), full, 48.0, 8);
+    paint_parametric_diamond_field(ui.painter(), full, snap.time_sec, snap.master_energy, CYAN);
 
     let pad = 12.0;
     let top_h = 48.0;
@@ -230,6 +235,11 @@ pub fn draw_stage(
         Pos2::new(center_x1.max(center_x0 + 200.0), mid_bot),
     );
     draw_central_camera_stage(ui, center_container, cam, snap, panels, actions);
+
+    // 4. Celebratory Mission Complete / Rank S-A-B-C Overlay with 3D Mozzi!
+    if snap.active_reward.is_some() {
+        draw_mission_complete_overlay(ui, center_container, snap, actions);
+    }
 }
 
 fn draw_top_bar(
@@ -326,52 +336,33 @@ fn draw_top_bar(
 
             ui.add_space(4.0);
 
-            // Pulsing BPM Telemetry Module
-            let (bpm_r, _) = ui.allocate_exact_size(Vec2::new(104.0, 30.0), Sense::hover());
+            // Pulsing BPM FUI Callout (no noisy box around passive telemetry)
+            let (bpm_r, _) = ui.allocate_exact_size(Vec2::new(104.0, 28.0), Sense::hover());
             let pulse = snap.vision.pulse_glow;
-            ui.painter().add(Shape::convex_polygon(
-                chamfer_poly(bpm_r, 7.0),
-                BG_HUD_SURFACE,
-                Stroke::new(1.0_f32, lerp_color(with_alpha(CYAN, 75), AMBER, pulse)),
-            ));
-            let dot_r = 3.5 + pulse * 2.5;
-            ui.painter().circle_filled(
-                Pos2::new(bpm_r.min.x + 15.0, bpm_r.center().y),
-                dot_r,
-                if pulse > 0.15 { AMBER } else { CYAN },
-            );
-            ui.painter().text(
-                Pos2::new(bpm_r.min.x + 27.0, bpm_r.center().y),
-                Align2::LEFT_CENTER,
-                format!("{} BPM", snap.bpm.round() as i32),
-                FontId::monospace(10.8),
+            paint_fui_callout(
+                ui.painter(),
+                Pos2::new(bpm_r.min.x + 8.0, bpm_r.center().y - 2.0),
+                bpm_r.width() - 12.0,
+                &format!("{} BPM", snap.bpm.round() as i32),
+                lerp_color(CYAN, AMBER, pulse),
                 TEXT_PRIMARY,
             );
 
-            // Right side: Telemetry + Rack Toggle
+            // Right side: Callout Telemetry + Rack Toggle
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let tel_txt = format!(
-                    "UI {:>2} | CAM {:>2} | {}V",
+                    "UI {} | CAM {} | {}V",
                     snap.ui_fps.round() as i32,
                     snap.vision.cam_fps.round() as i32,
                     snap.active_voices
                 );
-                let (tr, _) = ui.allocate_exact_size(Vec2::new(164.0, 28.0), Sense::hover());
-                ui.painter().add(Shape::convex_polygon(
-                    chamfer_poly(tr, 6.0),
-                    BG_HUD_RECESSED,
-                    Stroke::new(1.0_f32, with_alpha(CYAN, 65)),
-                ));
-                ui.painter().rect_filled(
-                    Rect::from_center_size(Pos2::new(tr.min.x + 12.0, tr.center().y), Vec2::splat(4.5)),
-                    Rounding::ZERO,
+                let (tr, _) = ui.allocate_exact_size(Vec2::new(146.0, 28.0), Sense::hover());
+                paint_fui_callout(
+                    ui.painter(),
+                    Pos2::new(tr.min.x + 4.0, tr.center().y - 2.0),
+                    tr.width() - 8.0,
+                    &tel_txt,
                     if snap.vision_online { EMERALD } else { AMBER },
-                );
-                ui.painter().text(
-                    Pos2::new(tr.min.x + 22.0, tr.center().y),
-                    Align2::LEFT_CENTER,
-                    tel_txt,
-                    FontId::monospace(9.8),
                     TEXT_SECONDARY,
                 );
 
@@ -381,7 +372,7 @@ fn draw_top_bar(
                     ui,
                     "top_toggle_right",
                     "RACK",
-                    Vec2::new(86.0, 30.0),
+                    Vec2::new(82.0, 30.0),
                     CYAN,
                     panels.right_open,
                     ButtonVariant::Tactical,
@@ -390,6 +381,21 @@ fn draw_top_bar(
                 .clicked()
                 {
                     panels.right_open = !panels.right_open;
+                }
+
+                if hud_button(
+                    ui,
+                    "top_academy",
+                    "ACADEMIA",
+                    Vec2::new(98.0, 30.0),
+                    AMBER,
+                    snap.vision.training.active,
+                    ButtonVariant::Ghost,
+                    BtnIcon::None,
+                )
+                .clicked()
+                {
+                    actions.push(AppAction::SetScreen(AppScreen::Academy));
                 }
             });
         },
@@ -448,6 +454,9 @@ fn draw_left_panel(
                     if snap.vision.training.active {
                         draw_training_sidebar_card(ui, snap, actions);
                         ui.add_space(12.0);
+                    } else {
+                        draw_live_mozzi_companion(ui, snap);
+                        ui.add_space(10.0);
                     }
 
                     section_header(ui, "EXPRESSAO // MAO ESQ", CYAN);
@@ -505,6 +514,79 @@ fn draw_left_panel(
     );
 }
 
+fn draw_live_mozzi_companion(ui: &mut Ui, snap: &UiSnapshot) {
+    let (mood, status_tag, accent) = match snap.loop_state {
+        1 | 3 => (MozziMood::Conducting, "GRAVANDO LOOP", CORAL_RED),
+        2 => {
+            if snap.master_energy > 0.34 {
+                (MozziMood::Excited, "GROOVE NO AR!", EMERALD)
+            } else {
+                (MozziMood::Conducting, "REGENDO LOOP", EMERALD)
+            }
+        }
+        _ if snap.master_energy > 0.06 => {
+            if matches!(
+                snap.live_instrument,
+                InstrumentId::AmbientPad | InstrumentId::ElectricPiano
+            ) || snap.vision.free_play
+            {
+                (MozziMood::Vibing, "CURTINDO O SOM", CYAN)
+            } else {
+                (MozziMood::Conducting, "REGENDO AO VIVO", CYAN)
+            }
+        }
+        _ => (MozziMood::Idle, "PRONTO P/ TOCAR", CYAN),
+    };
+
+    let w = ui.available_width();
+    let (card_r, _) = ui.allocate_exact_size(Vec2::new(w, 102.0), Sense::hover());
+    paint_hud_panel(ui.painter(), card_r, BG_HUD_SURFACE, accent, 8.0, false);
+
+    let mozzi_box = Rect::from_min_size(
+        Pos2::new(card_r.min.x + 8.0, card_r.min.y + 7.0),
+        Vec2::new(88.0, 88.0),
+    );
+    paint_hud_panel(ui.painter(), mozzi_box, BG_HUD_RECESSED, accent, 6.0, false);
+    paint_mozzi_3d(
+        ui.painter(),
+        mozzi_box,
+        snap.time_sec,
+        snap.bpm,
+        snap.master_energy,
+        mood,
+    );
+
+    let tx = mozzi_box.max.x + 10.0;
+    ui.painter().text(
+        Pos2::new(tx, card_r.min.y + 22.0),
+        Align2::LEFT_CENTER,
+        "MOZZI // PALCO",
+        FontId::monospace(9.5),
+        accent,
+    );
+    ui.painter().text(
+        Pos2::new(tx, card_r.min.y + 42.0),
+        Align2::LEFT_CENTER,
+        status_tag,
+        FontId::proportional(13.0),
+        TEXT_PRIMARY,
+    );
+    ui.painter().text(
+        Pos2::new(tx, card_r.min.y + 62.0),
+        Align2::LEFT_CENTER,
+        format!("{} BPM", snap.bpm.round() as i32),
+        FontId::monospace(10.2),
+        CYAN_BRIGHT,
+    );
+    ui.painter().text(
+        Pos2::new(tx, card_r.min.y + 80.0),
+        Align2::LEFT_CENTER,
+        snap.live_instrument.short_tag(),
+        FontId::monospace(9.4),
+        TEXT_MUTED,
+    );
+}
+
 fn draw_training_sidebar_card(ui: &mut Ui, snap: &UiSnapshot, actions: &mut Vec<AppAction>) {
     let tr = &snap.vision.training;
     let celebrating = tr.phase == "CELEBRATING";
@@ -517,7 +599,7 @@ fn draw_training_sidebar_card(ui: &mut Ui, snap: &UiSnapshot, actions: &mut Vec<
     };
 
     let w = ui.available_width();
-    let (card_r, _) = ui.allocate_exact_size(Vec2::new(w, 224.0), Sense::hover());
+    let (card_r, _) = ui.allocate_exact_size(Vec2::new(w, 332.0), Sense::hover());
     paint_hud_panel(
         ui.painter(),
         card_r,
@@ -538,8 +620,8 @@ fn draw_training_sidebar_card(ui: &mut Ui, snap: &UiSnapshot, actions: &mut Vec<
         |ui| {
             ui.horizontal(|ui| {
                 ui.label(
-                    egui::RichText::new("MODO TREINO")
-                        .font(FontId::monospace(10.2))
+                    egui::RichText::new("MOZZI // COACH")
+                        .font(FontId::monospace(10.0))
                         .color(if celebrating { EMERALD } else { AMBER }),
                 );
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -547,7 +629,7 @@ fn draw_training_sidebar_card(ui: &mut Ui, snap: &UiSnapshot, actions: &mut Vec<
                         ui,
                         "tr_next",
                         "PROX",
-                        Vec2::new(58.0, 22.0),
+                        Vec2::new(56.0, 22.0),
                         AMBER,
                         false,
                         ButtonVariant::Ghost,
@@ -560,25 +642,76 @@ fn draw_training_sidebar_card(ui: &mut Ui, snap: &UiSnapshot, actions: &mut Vec<
                 });
             });
 
-            ui.label(
-                egui::RichText::new(format!(
-                    "{} // {} PTS ({}%)",
-                    tr.song_title, tr.score, tr.accuracy
-                ))
-                .font(FontId::monospace(9.0))
-                .color(EMERALD),
+            // Live 3D Mozzi + Telemetry Stats Row
+            let cw = ui.available_width();
+            let (top_row, _) = ui.allocate_exact_size(Vec2::new(cw, 88.0), Sense::hover());
+            let mozzi_box = Rect::from_min_size(top_row.min, Vec2::new(88.0, 88.0));
+            paint_hud_panel(ui.painter(), mozzi_box, BG_HUD_RECESSED, accent, 6.0, false);
+            let mood = if tr.mozzi_mood.is_empty() {
+                if celebrating {
+                    MozziMood::Happy
+                } else {
+                    MozziMood::Coaching
+                }
+            } else {
+                MozziMood::from_str(&tr.mozzi_mood)
+            };
+            paint_mozzi_3d(
+                ui.painter(),
+                mozzi_box,
+                snap.time_sec,
+                snap.bpm,
+                snap.master_energy,
+                mood,
+            );
+
+            let sx = mozzi_box.max.x + 8.0;
+            ui.painter().text(
+                Pos2::new(sx, top_row.min.y + 14.0),
+                Align2::LEFT_CENTER,
+                if tr.lesson_title.is_empty() {
+                    "Modo Treino"
+                } else {
+                    &tr.lesson_title
+                },
+                FontId::proportional(12.2),
+                TEXT_PRIMARY,
+            );
+            ui.painter().text(
+                Pos2::new(sx, top_row.min.y + 36.0),
+                Align2::LEFT_CENTER,
+                format!("SCORE: {}", tr.score),
+                FontId::monospace(11.0),
+                CYAN_BRIGHT,
+            );
+            ui.painter().text(
+                Pos2::new(sx, top_row.min.y + 54.0),
+                Align2::LEFT_CENTER,
+                format!("PREC: {}%  |  x{}", tr.accuracy, tr.streak),
+                FontId::monospace(10.0),
+                EMERALD,
+            );
+            ui.painter().text(
+                Pos2::new(sx, top_row.min.y + 72.0),
+                Align2::LEFT_CENTER,
+                format!("PASSO {}/{}", (tr.current_step + 1).min(tr.total_steps.max(1)), tr.total_steps.max(1)),
+                FontId::monospace(9.5),
+                TEXT_MUTED,
             );
 
             ui.add_space(4.0);
 
+            // Step progress pills (show sliding window of up to 4 steps so labels stay crisp)
             if !tr.steps.is_empty() {
+                let win_start = (tr.current_step / 4) * 4;
+                let win_end = (win_start + 4).min(tr.steps.len());
+                let slice = &tr.steps[win_start..win_end];
                 let sp = ui.spacing().item_spacing.x;
-                let pw = ((ui.available_width() - sp * (tr.steps.len() as f32 - 1.0))
-                    / tr.steps.len() as f32)
-                    .max(24.0);
+                let pw = ((cw - sp * (slice.len() as f32 - 1.0)) / slice.len() as f32).max(24.0);
                 ui.horizontal(|ui| {
-                    for (idx, cifra) in tr.steps.iter().enumerate() {
-                        let (pr, _) = ui.allocate_exact_size(Vec2::new(pw, 22.0), Sense::hover());
+                    for (offset, cifra) in slice.iter().enumerate() {
+                        let idx = win_start + offset;
+                        let (pr, _) = ui.allocate_exact_size(Vec2::new(pw, 20.0), Sense::hover());
                         let is_cur = idx == tr.current_step;
                         let is_done = idx < tr.current_step;
                         let (bg, bd, tc) = if is_cur && celebrating {
@@ -599,31 +732,31 @@ fn draw_training_sidebar_card(ui: &mut Ui, snap: &UiSnapshot, actions: &mut Vec<
                             pr.center(),
                             Align2::CENTER_CENTER,
                             cifra,
-                            FontId::monospace(10.2),
+                            FontId::monospace(9.5),
                             tc,
                         );
                     }
                 });
             }
 
-            ui.add_space(6.0);
+            ui.add_space(5.0);
 
+            // Target Icon + Action Cue
             if let Some(ref st) = tr.display_step {
-                let (row_r, _) =
-                    ui.allocate_exact_size(Vec2::new(ui.available_width(), 90.0), Sense::hover());
-                let icon_box = Rect::from_min_size(row_r.min, Vec2::new(82.0, 88.0));
+                let (row_r, _) = ui.allocate_exact_size(Vec2::new(cw, 78.0), Sense::hover());
+                let icon_box = Rect::from_min_size(row_r.min, Vec2::new(72.0, 76.0));
                 paint_hud_panel(
                     ui.painter(),
                     icon_box,
                     BG_HUD_RECESSED,
                     if celebrating { EMERALD } else { CYAN },
-                    7.0,
+                    6.0,
                     false,
                 );
                 paint_hand_sign_icon(
                     ui.painter(),
                     icon_box.center(),
-                    31.0,
+                    28.0,
                     st.shape_idx,
                     &st.arrow_dir,
                     CYAN,
@@ -633,22 +766,22 @@ fn draw_training_sidebar_card(ui: &mut Ui, snap: &UiSnapshot, actions: &mut Vec<
                 let tx = icon_box.max.x + 10.0;
                 if celebrating {
                     ui.painter().text(
-                        Pos2::new(tx, row_r.min.y + 20.0),
+                        Pos2::new(tx, row_r.min.y + 18.0),
                         Align2::LEFT_CENTER,
                         "ACERTOU!",
-                        FontId::monospace(15.5),
+                        FontId::monospace(15.0),
                         EMERALD,
                     );
                     ui.painter().text(
-                        Pos2::new(tx, row_r.min.y + 44.0),
+                        Pos2::new(tx, row_r.min.y + 40.0),
                         Align2::LEFT_CENTER,
-                        format!("Sinal {} ok", st.cifra),
-                        FontId::proportional(12.0),
+                        format!("{} confirmado!", st.cifra),
+                        FontId::proportional(11.8),
                         TEXT_PRIMARY,
                     );
                     let pb = Rect::from_min_max(
-                        Pos2::new(tx, row_r.max.y - 16.0),
-                        Pos2::new(row_r.max.x - 2.0, row_r.max.y - 8.0),
+                        Pos2::new(tx, row_r.max.y - 14.0),
+                        Pos2::new(row_r.max.x - 2.0, row_r.max.y - 7.0),
                     );
                     ui.painter().rect_filled(pb, Rounding::ZERO, BG_HUD_RECESSED);
                     ui.painter().rect_filled(
@@ -661,49 +794,283 @@ fn draw_training_sidebar_card(ui: &mut Ui, snap: &UiSnapshot, actions: &mut Vec<
                     );
                 } else {
                     ui.painter().text(
-                        Pos2::new(tx, row_r.min.y + 18.0),
+                        Pos2::new(tx, row_r.min.y + 16.0),
                         Align2::LEFT_CENTER,
                         format!("ALVO: {}", st.cifra),
-                        FontId::monospace(16.0),
+                        FontId::monospace(15.0),
                         TEXT_PRIMARY,
                     );
-                    ui.painter().text(
-                        Pos2::new(tx, row_r.min.y + 42.0),
-                        Align2::LEFT_CENTER,
-                        &st.shape_hint,
-                        FontId::proportional(11.0),
+                    let galley = ui.painter().layout(
+                        st.shape_hint.clone(),
+                        FontId::proportional(10.8),
                         CYAN_BRIGHT,
+                        (row_r.max.x - tx - 4.0).max(50.0),
                     );
-                    paint_direction_arrow(
-                        ui.painter(),
-                        Pos2::new(tx + 8.0, row_r.min.y + 66.0),
-                        &st.arrow_dir,
-                        AMBER,
-                        7.0,
-                    );
-                    let dir_lbl = match st.arrow_dir.as_str() {
-                        "up" => "Cima (Maior)",
-                        "down" => "Baixo (Menor)",
-                        "right" => "Direita (#)",
-                        "left" => "Esquerda (b)",
-                        _ => "",
-                    };
-                    ui.painter().text(
-                        Pos2::new(tx + 22.0, row_r.min.y + 66.0),
-                        Align2::LEFT_CENTER,
-                        dir_lbl,
-                        FontId::monospace(9.8),
-                        AMBER,
-                    );
+                    ui.painter()
+                        .galley(Pos2::new(tx, row_r.min.y + 30.0), galley, Color32::TRANSPARENT);
+                    if st.arrow_dir != "none" {
+                        paint_direction_arrow(
+                            ui.painter(),
+                            Pos2::new(tx + 8.0, row_r.max.y - 12.0),
+                            &st.arrow_dir,
+                            AMBER,
+                            6.5,
+                        );
+                        let dir_lbl = match st.arrow_dir.as_str() {
+                            "up" => "Cima (Maior)",
+                            "down" => "Baixo (Menor)",
+                            "right" => "Direita (#)",
+                            "left" => "Esquerda (b)",
+                            _ => "",
+                        };
+                        ui.painter().text(
+                            Pos2::new(tx + 20.0, row_r.max.y - 12.0),
+                            Align2::LEFT_CENTER,
+                            dir_lbl,
+                            FontId::monospace(9.4),
+                            AMBER,
+                        );
+                    }
                 }
             }
 
-            ui.add_space(4.0);
-            ui.label(
-                egui::RichText::new(&tr.feedback_message)
-                    .font(FontId::proportional(10.5))
-                    .color(if celebrating { EMERALD } else { TEXT_SECONDARY }),
+            ui.add_space(6.0);
+
+            // Mozzi Live Coaching Speech Bubble
+            let (bub_r, _) = ui.allocate_exact_size(Vec2::new(cw, 74.0), Sense::hover());
+            paint_mozzi_speech_bubble(
+                ui.painter(),
+                bub_r,
+                "MOZZI COACH",
+                &tr.feedback_message,
+                accent,
             );
+        },
+    );
+}
+
+fn draw_mission_complete_overlay(
+    ui: &mut Ui,
+    center_area: Rect,
+    snap: &UiSnapshot,
+    actions: &mut Vec<AppAction>,
+) {
+    let rew = match snap.active_reward.as_ref() {
+        Some(r) => r,
+        None => return,
+    };
+
+    // Dim backdrop over center stage
+    ui.painter()
+        .rect_filled(center_area, Rounding::ZERO, rgba_pm(3, 6, 10, 195));
+
+    let modal_w = (center_area.width() - 48.0).clamp(440.0, 560.0);
+    let modal_h = (center_area.height() - 40.0).clamp(360.0, 440.0);
+    let modal_r = Rect::from_center_size(center_area.center(), Vec2::new(modal_w, modal_h));
+
+    let rank_col = match rew.rank.as_str() {
+        "S" => AMBER,
+        "A" => EMERALD,
+        "B" => CYAN,
+        _ => INDIGO,
+    };
+    paint_hud_panel(ui.painter(), modal_r, BG_HUD_PANEL, rank_col, 14.0, true);
+
+    ui.allocate_new_ui(
+        egui::UiBuilder::new()
+            .max_rect(modal_r.shrink(18.0))
+            .layout(egui::Layout::top_down(egui::Align::Center)),
+        |ui| {
+            let mw = ui.available_width();
+            ui.label(
+                egui::RichText::new("MISSAO CONCLUIDA // PERFORMANCE REPORT")
+                    .font(FontId::monospace(10.5))
+                    .color(rank_col),
+            );
+            ui.label(
+                egui::RichText::new(&rew.lesson_title)
+                    .font(FontId::proportional(20.0))
+                    .color(TEXT_PRIMARY),
+            );
+            ui.add_space(6.0);
+
+            // Row: Cheering 3D Mozzi | Big Rank Emblem + Stars | Metrics
+            let (hero_r, _) = ui.allocate_exact_size(Vec2::new(mw, 142.0), Sense::hover());
+            let moz_r = Rect::from_min_size(hero_r.min, Vec2::new(136.0, 140.0));
+            paint_hud_panel(ui.painter(), moz_r, BG_HUD_RECESSED, rank_col, 8.0, false);
+            let complete_mood = match rew.rank.as_str() {
+                "S" | "A" => MozziMood::Proud,
+                "B" => MozziMood::Happy,
+                _ => MozziMood::Sad,
+            };
+            paint_mozzi_3d(
+                ui.painter(),
+                moz_r,
+                snap.time_sec,
+                snap.bpm,
+                0.85,
+                complete_mood,
+            );
+
+            // Big Rank Box
+            let rk_r = Rect::from_min_size(
+                Pos2::new(moz_r.max.x + 14.0, hero_r.min.y + 4.0),
+                Vec2::new(124.0, 132.0),
+            );
+            paint_hud_panel(
+                ui.painter(),
+                rk_r,
+                blend_opaque(BG_HUD_SURFACE, rank_col, 0.16),
+                rank_col,
+                10.0,
+                true,
+            );
+            ui.painter().text(
+                Pos2::new(rk_r.center().x, rk_r.min.y + 18.0),
+                Align2::CENTER_CENTER,
+                "RANK",
+                FontId::monospace(9.5),
+                TEXT_MUTED,
+            );
+            ui.painter().text(
+                Pos2::new(rk_r.center().x, rk_r.center().y - 2.0),
+                Align2::CENTER_CENTER,
+                &rew.rank,
+                FontId::monospace(48.0),
+                rank_col,
+            );
+            for i in 0..3u8 {
+                let sx = rk_r.center().x - 24.0 + i as f32 * 24.0;
+                paint_vector_star(
+                    ui.painter(),
+                    Pos2::new(sx, rk_r.max.y - 18.0),
+                    8.0,
+                    i < rew.stars,
+                    AMBER,
+                );
+            }
+
+            // Right Metrics Column
+            let mx = rk_r.max.x + 14.0;
+            let metrics = [
+                ("SCORE", format!("{} PTS", rew.score), CYAN_BRIGHT),
+                ("PRECISAO", format!("{}%", rew.accuracy), EMERALD),
+                ("MAX COMBO", format!("x{}", rew.max_streak), INDIGO),
+                ("XP GANHO", format!("+{} XP", rew.xp_gained), AMBER),
+            ];
+            for (idx, (k, v, col)) in metrics.iter().enumerate() {
+                let y = hero_r.min.y + 18.0 + idx as f32 * 30.0;
+                ui.painter().text(
+                    Pos2::new(mx, y),
+                    Align2::LEFT_CENTER,
+                    *k,
+                    FontId::monospace(9.5),
+                    TEXT_MUTED,
+                );
+                ui.painter().text(
+                    Pos2::new(hero_r.max.x - 4.0, y),
+                    Align2::RIGHT_CENTER,
+                    v,
+                    FontId::monospace(13.0),
+                    *col,
+                );
+            }
+
+            ui.add_space(8.0);
+
+            if rew.leveled_up {
+                ui.label(
+                    egui::RichText::new(format!(
+                        "LEVEL UP! VOCE SUBIU PARA O NIVEL {} ({})",
+                        rew.new_level,
+                        snap.profile.rank_title().to_uppercase()
+                    ))
+                    .font(FontId::monospace(11.0))
+                    .color(AMBER),
+                );
+            }
+
+            if !rew.new_achievements.is_empty() {
+                let names: Vec<&str> = rew.new_achievements.iter().map(|a| a.title()).collect();
+                ui.label(
+                    egui::RichText::new(format!("NOVA CONQUISTA: {}", names.join("  |  ")))
+                        .font(FontId::monospace(10.5))
+                        .color(EMERALD),
+                );
+            }
+
+            ui.add_space(6.0);
+            let (bub_r, _) = ui.allocate_exact_size(Vec2::new(mw, 56.0), Sense::hover());
+            paint_mozzi_speech_bubble(ui.painter(), bub_r, "MOZZI", &rew.mozzi_comment, rank_col);
+
+            ui.add_space(12.0);
+            let sp = ui.spacing().item_spacing.x;
+            let bw = (mw - sp * 3.0) / 4.0;
+            ui.horizontal(|ui| {
+                if hud_button(
+                    ui,
+                    "rew_next",
+                    "PROXIMA",
+                    Vec2::new(bw, 36.0),
+                    EMERALD,
+                    true,
+                    ButtonVariant::Primary,
+                    BtnIcon::ArrowRight,
+                )
+                .clicked()
+                {
+                    actions.push(AppAction::DismissReward);
+                    actions.push(AppAction::TrainingNext);
+                }
+                if hud_button(
+                    ui,
+                    "rew_retry",
+                    "REPETIR",
+                    Vec2::new(bw, 36.0),
+                    CYAN,
+                    false,
+                    ButtonVariant::Tactical,
+                    BtnIcon::None,
+                )
+                .clicked()
+                {
+                    let id = rew.lesson_id.clone();
+                    actions.push(AppAction::DismissReward);
+                    actions.push(AppAction::TrainingStart(id));
+                }
+                if hud_button(
+                    ui,
+                    "rew_ac",
+                    "ACADEMIA",
+                    Vec2::new(bw, 36.0),
+                    AMBER,
+                    false,
+                    ButtonVariant::Tactical,
+                    BtnIcon::None,
+                )
+                .clicked()
+                {
+                    actions.push(AppAction::DismissReward);
+                    actions.push(AppAction::TrainingStop);
+                    actions.push(AppAction::SetScreen(AppScreen::Academy));
+                }
+                if hud_button(
+                    ui,
+                    "rew_rank",
+                    "RANKING",
+                    Vec2::new(bw, 36.0),
+                    INDIGO,
+                    false,
+                    ButtonVariant::Ghost,
+                    BtnIcon::None,
+                )
+                .clicked()
+                {
+                    actions.push(AppAction::DismissReward);
+                    actions.push(AppAction::TrainingStop);
+                    actions.push(AppAction::SetScreen(AppScreen::Profile));
+                }
+            });
         },
     );
 }
@@ -746,38 +1113,20 @@ fn draw_right_panel(
                         let fill = if active {
                             blend_opaque(BG_HUD_SURFACE, CYAN, 0.24)
                         } else {
-                            lerp_color(BG_HUD_SURFACE, BG_HUD_ELEVATED, hov_t)
+                            lerp_color(BG_HUD_RECESSED, BG_HUD_SURFACE, hov_t)
                         };
-                        let stroke = if active {
-                            CYAN
-                        } else {
-                            lerp_color(with_alpha(CYAN, 58), with_alpha(CYAN, 165), hov_t)
-                        };
-
-                        if active {
-                            ui.painter().add(Shape::convex_polygon(
-                                chamfer_poly(r.expand(1.2), 8.0),
-                                Color32::TRANSPARENT,
-                                Stroke::new(2.0_f32, with_alpha(CYAN, 36)),
-                            ));
-                        }
-
-                        ui.painter().add(Shape::convex_polygon(
-                            chamfer_poly(r, 7.0),
-                            fill,
-                            Stroke::new(if active { 1.2_f32 } else { 0.9_f32 }, stroke),
-                        ));
+                        paint_fui_data_card(ui.painter(), r, fill, CYAN, active || hov_t > 0.25);
 
                         // Tactical left status bar
-                        if active || hov_t > 0.2 {
-                            let bh = r.height() - 12.0;
+                        if active {
+                            let bh = r.height() - 10.0;
                             ui.painter().rect_filled(
                                 Rect::from_min_size(
-                                    Pos2::new(r.min.x + 4.0, r.center().y - bh * 0.5),
-                                    Vec2::new(2.4, bh),
+                                    Pos2::new(r.min.x + 3.5, r.center().y - bh * 0.5),
+                                    Vec2::new(2.5, bh),
                                 ),
                                 Rounding::ZERO,
-                                if active { CYAN } else { with_alpha(CYAN, 130) },
+                                CYAN,
                             );
                         }
 
@@ -863,7 +1212,7 @@ fn draw_right_panel(
                                 INDIGO,
                                 active,
                                 if active {
-                                    ButtonVariant::Primary
+                                    ButtonVariant::Tactical
                                 } else {
                                     ButtonVariant::Ghost
                                 },
@@ -887,7 +1236,7 @@ fn draw_right_panel(
                                 INDIGO,
                                 active,
                                 if active {
-                                    ButtonVariant::Primary
+                                    ButtonVariant::Tactical
                                 } else {
                                     ButtonVariant::Ghost
                                 },
@@ -1298,10 +1647,14 @@ fn draw_bottom_dock(ui: &mut Ui, rect: Rect, snap: &UiSnapshot, actions: &mut Ve
                 ui,
                 "dock_free",
                 "FREE PLAY",
-                Vec2::new(100.0, 36.0),
+                Vec2::new(96.0, 34.0),
                 AMBER,
                 snap.vision.free_play,
-                ButtonVariant::Tactical,
+                if snap.vision.free_play {
+                    ButtonVariant::Tactical
+                } else {
+                    ButtonVariant::Ghost
+                },
                 BtnIcon::None,
             )
             .clicked()
@@ -1313,10 +1666,14 @@ fn draw_bottom_dock(ui: &mut Ui, rect: Rect, snap: &UiSnapshot, actions: &mut Ve
                 ui,
                 "dock_train",
                 "TREINO",
-                Vec2::new(88.0, 36.0),
+                Vec2::new(82.0, 34.0),
                 AMBER,
                 snap.vision.training.active,
-                ButtonVariant::Tactical,
+                if snap.vision.training.active {
+                    ButtonVariant::Tactical
+                } else {
+                    ButtonVariant::Ghost
+                },
                 BtnIcon::None,
             )
             .clicked()
@@ -1328,10 +1685,10 @@ fn draw_bottom_dock(ui: &mut Ui, rect: Rect, snap: &UiSnapshot, actions: &mut Ve
                 ui,
                 "dock_cal",
                 "CALIBRAR IA",
-                Vec2::new(112.0, 36.0),
+                Vec2::new(104.0, 34.0),
                 EMERALD,
                 false,
-                ButtonVariant::Tactical,
+                ButtonVariant::Ghost,
                 BtnIcon::None,
             )
             .clicked()

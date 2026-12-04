@@ -100,8 +100,11 @@ pub struct DetectedKeyTelemetry {
     pub locked: bool,
 }
 
+#[allow(dead_code)]
 #[derive(Debug, Clone, Default, Deserialize)]
 pub struct TrainingStepTelemetry {
+    #[serde(default)]
+    pub kind: String, // "chord" | "fist" | "cutoff_low" | "cutoff_high" | "pulse"
     pub cifra: String,
     pub shape_idx: usize,
     pub shape_hint: String,
@@ -111,18 +114,52 @@ pub struct TrainingStepTelemetry {
 #[allow(dead_code)]
 #[derive(Debug, Clone, Default, Deserialize)]
 pub struct TrainingTelemetry {
+    #[serde(default)]
     pub active: bool,
-    pub song_title: String,
-    pub phase: String, // "WAITING" | "CELEBRATING"
+    #[serde(default)]
+    pub lesson_id: String,
+    #[serde(default)]
+    pub chapter: u8,
+    #[serde(default)]
+    pub lesson_title: String,
+    #[serde(default)]
+    pub theory_intro: String,
+    #[serde(default)]
+    pub is_song: bool,
+    #[serde(default)]
+    pub phase: String, // "WAITING" | "CELEBRATING" | "COMPLETED"
+    #[serde(default)]
     pub current_step: usize,
+    #[serde(default)]
+    pub total_steps: usize,
+    #[serde(default)]
     pub steps: Vec<String>,
+    #[serde(default)]
     pub display_step: Option<TrainingStepTelemetry>,
+    #[serde(default)]
     pub score: i32,
+    #[serde(default)]
     pub accuracy: i32,
+    #[serde(default)]
     pub streak: i32,
+    #[serde(default)]
+    pub max_streak: i32,
+    #[serde(default)]
+    pub chords_hit: i32,
+    #[serde(default)]
+    pub hit_minor: bool,
+    #[serde(default)]
+    pub hit_accidental: bool,
+    #[serde(default)]
+    pub mozzi_mood: String,
+    #[serde(default)]
     pub feedback_message: String,
+    #[serde(default)]
     pub feedback_type: String,
+    #[serde(default)]
     pub celebration_progress: f32,
+    #[serde(default)]
+    pub completion_seq: u32,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -193,7 +230,7 @@ pub enum VisionControlCmd {
     LoopToggle,
     LoopClear,
     TrainingToggle,
-    TrainingStart { song_idx: usize },
+    TrainingStart { lesson_id: String },
     TrainingNext,
     TrainingStop,
     CalSelect { cls: usize },

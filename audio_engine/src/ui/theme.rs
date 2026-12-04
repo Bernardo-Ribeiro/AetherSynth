@@ -205,7 +205,23 @@ pub fn chamfer_poly(rect: Rect, cut: f32) -> Vec<Pos2> {
     ]
 }
 
-/// Draw a J.A.R.V.I.S. tactical chamfered HUD panel with crisp glowing corner brackets & micro-grid
+/// Asymmetric angled FUI plate (top-right & bottom-left square/tabbed, top-left & bottom-right sharp bevel)
+/// Inspired by tactical FUI hero action plates.
+pub fn asym_tab_poly(rect: Rect, cut: f32) -> Vec<Pos2> {
+    let c = cut.min(rect.width() * 0.25).min(rect.height() * 0.45);
+    vec![
+        Pos2::new(rect.min.x + c, rect.min.y),
+        Pos2::new(rect.max.x, rect.min.y),
+        Pos2::new(rect.max.x, rect.max.y - c),
+        Pos2::new(rect.max.x - c, rect.max.y),
+        Pos2::new(rect.min.x, rect.max.y),
+        Pos2::new(rect.min.x, rect.min.y + c),
+    ]
+}
+
+/// Draw a J.A.R.V.I.S. / Stark FUI panel.
+/// `with_brackets = true` renders a major container (diagonal tech hatches, heavy top/bottom edge bars & brackets).
+/// `with_brackets = false` renders a quiet recessed surface with subtle hairline stroke.
 pub fn paint_hud_panel(
     painter: &egui::Painter,
     rect: Rect,
@@ -215,25 +231,106 @@ pub fn paint_hud_panel(
     with_brackets: bool,
 ) {
     let poly = chamfer_poly(rect, cut);
+    let border_a = if with_brackets { 120 } else { 42 };
     painter.add(Shape::convex_polygon(
         poly,
         fill,
-        Stroke::new(1.0_f32, with_alpha(accent, 68)),
+        Stroke::new(if with_brackets { 1.1_f32 } else { 0.85_f32 }, with_alpha(accent, border_a)),
     ));
 
-    // Subtle top technical header hairline
-    if rect.width() > cut + 24.0 {
+    if with_brackets && rect.width() > cut + 64.0 {
+        // Thick anchor bars + diagonal micro-hatches on top-right edge (FUI signature)
         painter.line_segment(
             [
-                Pos2::new(rect.min.x + cut + 4.0, rect.min.y + 1.0),
-                Pos2::new(rect.max.x - 6.0, rect.min.y + 1.0),
+                Pos2::new(rect.min.x + cut + 6.0, rect.min.y + 1.5),
+                Pos2::new(rect.min.x + cut + (rect.width() * 0.28).min(90.0), rect.min.y + 1.5),
             ],
-            Stroke::new(1.0_f32, with_alpha(accent, 95)),
+            Stroke::new(2.2_f32, with_alpha(accent, 185)),
         );
-    }
-
-    if with_brackets {
+        let hx_end = rect.max.x - 16.0;
+        for i in 0..5 {
+            let hx = hx_end - i as f32 * 5.5;
+            if hx > rect.min.x + cut + 20.0 {
+                painter.line_segment(
+                    [Pos2::new(hx - 3.0, rect.min.y + 5.5), Pos2::new(hx, rect.min.y + 1.5)],
+                    Stroke::new(1.1_f32, with_alpha(accent, 110)),
+                );
+            }
+        }
+        painter.line_segment(
+            [
+                Pos2::new(rect.max.x - cut - (rect.width() * 0.22).min(72.0), rect.max.y - 1.5),
+                Pos2::new(rect.max.x - cut - 6.0, rect.max.y - 1.5),
+            ],
+            Stroke::new(1.8_f32, with_alpha(accent, 145)),
+        );
         paint_hud_brackets(painter, rect, cut, accent, 10.0);
+    }
+}
+
+/// Borderless FUI callout line + 45° elbow + glowing node dot (for clean status telemetry without noisy boxes)
+pub fn paint_fui_callout(
+    painter: &egui::Painter,
+    anchor: Pos2,
+    width: f32,
+    label: &str,
+    accent: Color32,
+    text_col: Color32,
+) {
+    let w = width.max(60.0);
+    let y_line = anchor.y + 10.0;
+    painter.text(
+        Pos2::new(anchor.x + 2.0, anchor.y - 1.0),
+        egui::Align2::LEFT_CENTER,
+        label,
+        FontId::monospace(9.8),
+        text_col,
+    );
+    // Segmented thick + hairline horizontal track + 45° elbow node
+    let thick_end = anchor.x + (w * 0.36).min(38.0);
+    painter.line_segment(
+        [Pos2::new(anchor.x, y_line), Pos2::new(thick_end, y_line)],
+        Stroke::new(2.4_f32, with_alpha(accent, 210)),
+    );
+    let elbow_x = anchor.x + w - 12.0;
+    let dot_pos = Pos2::new(anchor.x + w - 4.0, y_line + 6.0);
+    painter.add(Shape::line(
+        vec![Pos2::new(thick_end, y_line), Pos2::new(elbow_x, y_line), dot_pos],
+        Stroke::new(1.0_f32, with_alpha(accent, 110)),
+    ));
+    painter.circle_filled(dot_pos, 2.4, accent);
+    painter.circle_stroke(dot_pos, 4.4, Stroke::new(0.8_f32, with_alpha(accent, 90)));
+}
+
+/// FUI Heavy Top/Bottom Data Card (distinct silhouette from buttons and main panels)
+pub fn paint_fui_data_card(
+    painter: &egui::Painter,
+    rect: Rect,
+    fill: Color32,
+    accent: Color32,
+    highlighted: bool,
+) {
+    let border_col = with_alpha(accent, if highlighted { 175 } else { 42 });
+    painter.rect_filled(rect, Rounding::same(2.0), fill);
+    painter.rect_stroke(rect, Rounding::same(2.0), Stroke::new(0.8_f32, border_col));
+
+    // Signature heavy top/bottom edge bars & tick dots when highlighted or hovered
+    if highlighted {
+        painter.line_segment(
+            [Pos2::new(rect.min.x + 1.0, rect.min.y + 1.5), Pos2::new(rect.min.x + rect.width() * 0.45, rect.min.y + 1.5)],
+            Stroke::new(2.4_f32, accent),
+        );
+        painter.line_segment(
+            [Pos2::new(rect.max.x - rect.width() * 0.35, rect.max.y - 1.5), Pos2::new(rect.max.x - 1.0, rect.max.y - 1.5)],
+            Stroke::new(2.0_f32, with_alpha(accent, 200)),
+        );
+        for i in 0..4 {
+            painter.rect_filled(
+                Rect::from_min_size(Pos2::new(rect.max.x - 24.0 + i as f32 * 5.0, rect.min.y + 3.0), Vec2::splat(2.0)),
+                Rounding::ZERO,
+                accent,
+            );
+        }
     }
 }
 
@@ -535,69 +632,98 @@ pub fn hud_button(
 
     let (fill, stroke_col, text_col, icon_col, show_notch, glow_alpha) = match variant {
         ButtonVariant::Primary => {
-            let f = blend_opaque(
-                BG_HUD_SURFACE,
-                accent,
-                if active { 0.30 } else { 0.16 + 0.14 * hover_t },
-            );
-            let s = with_alpha(accent, if active { 235 } else { (150.0 + 85.0 * hover_t) as u8 });
-            (f, s, TEXT_PRIMARY, accent, true, if active { 45 } else { (18.0 + 26.0 * hover_t) as u8 })
+            // Solid high-contrast hero CTA (dark text on bright accent fill)
+            let bright = lerp_color(accent, Color32::WHITE, 0.14 * hover_t);
+            let f = lerp_color(blend_opaque(accent, BG_HUD_SURFACE, 0.10), bright, if active { 1.0 } else { hover_t });
+            let s = with_alpha(accent, 245);
+            (f, s, BG_VOID, BG_VOID, false, if active { 55 } else { (26.0 + 30.0 * hover_t) as u8 })
         }
         ButtonVariant::Danger => {
-            let f = blend_opaque(BG_HUD_PANEL, CORAL_RED, 0.10 + 0.16 * hover_t);
-            let s = with_alpha(CORAL_RED, (105.0 + 130.0 * hover_t) as u8);
-            let t = lerp_color(Color32::from_rgb(255, 166, 172), TEXT_PRIMARY, hover_t);
-            (f, s, t, CORAL_RED, true, (hover_t * 34.0) as u8)
+            let f = lerp_color(blend_opaque(BG_HUD_PANEL, CORAL_RED, 0.08), CORAL_RED, hover_t);
+            let s = with_alpha(CORAL_RED, (95.0 + 150.0 * hover_t) as u8);
+            let t = lerp_color(Color32::from_rgb(255, 160, 168), BG_VOID, hover_t);
+            let ic = lerp_color(CORAL_RED, BG_VOID, hover_t);
+            (f, s, t, ic, false, (hover_t * 36.0) as u8)
         }
         ButtonVariant::Ghost => {
+            // Borderless at rest so navigation & secondary actions never clutter the canvas
             if active {
-                let f = blend_opaque(BG_HUD_PANEL, accent, 0.20 + 0.06 * hover_t);
-                (f, with_alpha(accent, 195), TEXT_PRIMARY, accent, true, 22)
+                let f = blend_opaque(BG_HUD_SURFACE, accent, 0.24 + 0.06 * hover_t);
+                (f, with_alpha(accent, 180), TEXT_PRIMARY, accent, true, 18)
             } else {
-                let f = lerp_color(rgba_pm(0, 229, 255, 8), blend_opaque(BG_HUD_SURFACE, accent, 0.14), hover_t);
-                let s = lerp_color(with_alpha(accent, 52), with_alpha(accent, 175), hover_t);
-                let t = lerp_color(TEXT_SECONDARY, TEXT_PRIMARY, hover_t);
+                let f = lerp_color(Color32::TRANSPARENT, blend_opaque(BG_HUD_SURFACE, accent, 0.14), hover_t);
+                let s = lerp_color(Color32::TRANSPARENT, with_alpha(accent, 125), hover_t);
+                let t = lerp_color(TEXT_MUTED, TEXT_PRIMARY, hover_t);
                 let ic = lerp_color(TEXT_MUTED, accent, hover_t);
-                (f, s, t, ic, hover_t > 0.25, 0)
+                (f, s, t, ic, false, 0)
             }
         }
         ButtonVariant::Tactical => {
             if active {
-                let f = blend_opaque(BG_HUD_SURFACE, accent, 0.26 + 0.06 * hover_t);
-                (f, with_alpha(accent, 225), TEXT_PRIMARY, accent, true, 36)
+                let f = blend_opaque(BG_HUD_SURFACE, accent, 0.28 + 0.06 * hover_t);
+                (f, with_alpha(accent, 225), TEXT_PRIMARY, accent, true, 32)
             } else {
-                let f = lerp_color(BG_HUD_SURFACE, blend_opaque(BG_HUD_ELEVATED, accent, 0.12), hover_t);
-                let s = lerp_color(with_alpha(accent, 75), with_alpha(accent, 195), hover_t);
+                let f = lerp_color(BG_HUD_SURFACE, blend_opaque(BG_HUD_ELEVATED, accent, 0.14), hover_t);
+                let s = lerp_color(with_alpha(accent, 42), with_alpha(accent, 170), hover_t);
                 let t = lerp_color(TEXT_SECONDARY, TEXT_PRIMARY, hover_t);
-                let ic = lerp_color(with_alpha(accent, 195), accent, hover_t);
-                (f, s, t, ic, active || hover_t > 0.2, 0)
+                let ic = lerp_color(with_alpha(accent, 175), accent, hover_t);
+                (f, s, t, ic, active, 0)
             }
         }
     };
 
-    // Subtle outer holographic aura when active/primary/hovered
+    // Distinct shape silhouette per hierarchy tier:
+    // Primary uses bold asymmetric angled tab + diagonal micro-hatches; Tactical uses chamfered plate; Ghost uses subtle crisp pill.
+    let poly = if variant == ButtonVariant::Primary {
+        asym_tab_poly(r, cut + 2.0)
+    } else {
+        chamfer_poly(r, cut)
+    };
+
+    // Subtle outer holographic aura on hero / active buttons
     if glow_alpha > 0 {
-        let glow_poly = chamfer_poly(r.expand(1.5), cut + 0.5);
+        let glow_poly = if variant == ButtonVariant::Primary {
+            asym_tab_poly(r.expand(1.8), cut + 2.5)
+        } else {
+            chamfer_poly(r.expand(1.5), cut + 0.5)
+        };
         painter.add(Shape::convex_polygon(
             glow_poly,
             Color32::TRANSPARENT,
-            Stroke::new(2.5_f32, with_alpha(accent, glow_alpha)),
+            Stroke::new(2.2_f32, with_alpha(accent, glow_alpha)),
         ));
     }
 
-    // Main chamfered plate
-    let poly = chamfer_poly(r, cut);
-    painter.add(Shape::convex_polygon(poly, fill, Stroke::new(1.1_f32, stroke_col)));
+    // Main shape (avoid 0-alpha stroke noise for Ghost at rest)
+    let border_stroke = if stroke_col == Color32::TRANSPARENT {
+        Stroke::NONE
+    } else {
+        Stroke::new(if variant == ButtonVariant::Primary { 1.5_f32 } else { 1.0_f32 }, stroke_col)
+    };
+    if fill != Color32::TRANSPARENT || border_stroke != Stroke::NONE {
+        painter.add(Shape::convex_polygon(poly, fill, border_stroke));
+    }
 
-    // Precision top-edge luminous scan accent on active/hover
-    if active || hover_t > 0.05 {
-        let a = if active { 230 } else { (hover_t * 175.0) as u8 };
+    // Diagonal FUI hatch ticks on Primary hero buttons (right corner signature)
+    if variant == ButtonVariant::Primary && r.width() >= 96.0 {
+        for i in 0..3 {
+            let hx = r.max.x - 8.0 - i as f32 * 4.5;
+            painter.line_segment(
+                [Pos2::new(hx - 2.5, r.min.y + 6.5), Pos2::new(hx, r.min.y + 2.5)],
+                Stroke::new(1.2_f32, rgba_pm(4, 7, 11, 140)),
+            );
+        }
+    }
+
+    // Precision top-edge highlight on active/hover tactical buttons
+    if variant != ButtonVariant::Primary && (active || hover_t > 0.12) {
+        let a = if active { 215 } else { (hover_t * 150.0) as u8 };
         painter.line_segment(
             [
                 Pos2::new(r.min.x + cut + 2.0, r.min.y + 1.0),
                 Pos2::new(r.max.x - 4.0, r.min.y + 1.0),
             ],
-            Stroke::new(1.4_f32, with_alpha(accent, a)),
+            Stroke::new(1.3_f32, with_alpha(accent, a)),
         );
     }
 
