@@ -1,0 +1,184 @@
+name: Release Build & Publish (Linux, macOS, Windows)
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag (e.g. v0.1.0)"
+        required: true
+        type: string
+      prerelease:
+        description: "Mark as pre-release"
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: Package (${{ matrix.target_label }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            target_label: linux-x86_64
+          - os: macos-latest
+            target_label: macos-arm64
+          - os: windows-latest
+            target_label: windows-x86_64
+
+    runs-on: ${{ matrix.os }}
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Resolve and validate release tag
+        id: meta
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_TAG: ${{ inputs.tag }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            TAG="$INPUT_TAG"
+          else
+            TAG="$REF_NAME"
+          fi
+          if [[ ! "$TAG" =~ ^v[0-9A-Za-z._-]+$ ]]; then
+            echo "Invalid release tag: '$TAG' (expected format like v0.1.0)"
+            exit 1
+          fi
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+
+      - name: Install Linux audio & graphics dev libraries
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libasound2-dev libgl1-mesa-dev libxkbcommon-dev libwayland-dev pkg-config
+
+      - name: Install Rust stable toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+
+      - name: Run Rust Clippy lints
+        working-directory: audio_engine
+        run: cargo clippy --all-targets -- -D warnings
+
+      - name: Run Rust DSP unit tests
+        working-directory: audio_engine
+        run: cargo test
+
+      - name: Build Rust release binary
+        working-directory: audio_engine
+        run: cargo build --release
+
+      - name: Package release archive (Linux / macOS)
+        if: runner.os != 'Windows'
+        shell: bash
+        env:
+          TAG: ${{ steps.meta.outputs.tag }}
+          TARGET_LABEL: ${{ matrix.target_label }}
+        run: |
+          BUNDLE="AetherSynth-${TAG}-${TARGET_LABEL}"
+          STAGE="dist/${BUNDLE}"
+          mkdir -p "${STAGE}/bin" "${STAGE}/vision_ai"
+
+          cp audio_engine/target/release/audio_engine "${STAGE}/bin/audio_engine"
+          chmod +x "${STAGE}/bin/audio_engine"
+
+          cp vision_ai/*.py "${STAGE}/vision_ai/"
+          cp vision_ai/requirements.txt "${STAGE}/vision_ai/"
+          cp vision_ai/hand_landmarker.task "${STAGE}/vision_ai/"
+          cp README.md "${STAGE}/"
+          cp scripts/release/launch.sh "${STAGE}/launch.sh"
+          chmod +x "${STAGE}/launch.sh"
+
+          tar -C dist -czf "dist/${BUNDLE}.tar.gz" "${BUNDLE}"
+
+      - name: Package release archive (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          TAG: ${{ steps.meta.outputs.tag }}
+          TARGET_LABEL: ${{ matrix.target_label }}
+        run: |
+          $Bundle = "AetherSynth-$env:TAG-$env:TARGET_LABEL"
+          $Stage = Join-Path "dist" $Bundle
+          New-Item -ItemType Directory -Force -Path (Join-Path $Stage "bin") | Out-Null
+          New-Item -ItemType Directory -Force -Path (Join-Path $Stage "vision_ai") | Out-Null
+
+          Copy-Item "audio_engine\target\release\audio_engine.exe" (Join-Path $Stage "bin\audio_engine.exe")
+          Copy-Item "vision_ai\*.py" (Join-Path $Stage "vision_ai\")
+          Copy-Item "vision_ai\requirements.txt" (Join-Path $Stage "vision_ai\")
+          Copy-Item "vision_ai\hand_landmarker.task" (Join-Path $Stage "vision_ai\")
+          Copy-Item "README.md" $Stage
+          Copy-Item "scripts\release\launch.ps1" (Join-Path $Stage "launch.ps1")
+          Copy-Item "scripts\release\AetherSynth.bat" (Join-Path $Stage "AetherSynth.bat")
+
+          Compress-Archive -Path $Stage -DestinationPath (Join-Path "dist" "$Bundle.zip") -Force
+
+      - name: Upload release archive artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: release-${{ matrix.target_label }}
+          path: |
+            dist/*.tar.gz
+            dist/*.zip
+          if-no-files-found: error
+
+  publish:
+    name: Publish GitHub Release
+    needs: build
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Download packaged release archives
+        uses: actions/download-artifact@v8
+        with:
+          pattern: release-*
+          path: release-assets
+          merge-multiple: true
+
+      - name: Generate SHA-256 checksums
+        working-directory: release-assets
+        run: |
+          sha256sum AetherSynth-* > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Create or update GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_TAG: ${{ inputs.tag }}
+          INPUT_PRERELEASE: ${{ inputs.prerelease }}
+          REF_NAME: ${{ github.ref_name }}
+          TARGET_SHA: ${{ github.sha }}
+        run: |
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            TAG="$INPUT_TAG"
+          else
+            TAG="$REF_NAME"
+          fi
+
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" release-assets/* --clobber
+          else
+            EXTRA_FLAGS=()
+            if [ "$INPUT_PRERELEASE" = "true" ] || [[ "$TAG" == *-* ]]; then
+              EXTRA_FLAGS+=(--prerelease)
+            fi
+            gh release create "$TAG" release-assets/* \
+              --target "$TARGET_SHA" \
+              --title "AetherSynth ${TAG}" \
+              --generate-notes \
+              "${EXTRA_FLAGS[@]}"
+          fi
