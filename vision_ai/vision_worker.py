@@ -41,7 +41,7 @@ from gestures import (
 )
 from harmony_ai import HarmonyKeyDetector, chord_tones_for
 from rhythm import RhythmPulseDetector
-from tracker import HandData, HandTracker, ThreadedCamera
+from tracker import HandData, HandTracker, ThreadedCamera, probe_available_cameras
 from udp_client import AudioEngineClient
 
 CAM_W, CAM_H = 640, 360
@@ -181,6 +181,7 @@ def run_worker():
     keyboard = HolographicVirtualKeyboard(scale_name=SCALE_NAMES[0])
     academy = MozziAcademySession()
     camera = ThreadedCamera(camera_index=0, width=CAM_W, height=CAM_H, fps=60)
+    available_cameras = probe_available_cameras(active_index=None)
 
     screen = "MAIN_MENU"
     right_mode = "CHORD"
@@ -211,6 +212,7 @@ def run_worker():
 
     # Calibration state
     cal_selected_cls = 1
+    cal_orientation = "up"
     cal_recording = False
     cal_rec_count = 0
     cal_rec_target = 30
@@ -321,7 +323,8 @@ def run_worker():
 
     def process_control_commands():
         nonlocal screen, right_mode, free_play, scale_idx, running
-        nonlocal cal_selected_cls, cal_recording, cal_rec_count, cal_status
+        nonlocal cal_selected_cls, cal_orientation, cal_recording, cal_rec_count, cal_status
+        nonlocal camera, available_cameras, camera_error, last_cam_seq
         while True:
             try:
                 data, _ = ctrl_sock.recvfrom(4096)
@@ -340,7 +343,25 @@ def run_worker():
                         release_live_outputs()
                         cal_recording = False
                         screen = new_screen
-                        ensure_camera(screen in ("STAGE", "CALIBRATION"))
+                        if screen == "SETTINGS":
+                            active_idx = camera.camera_index if camera.is_ready() else None
+                            available_cameras = probe_available_cameras(active_index=active_idx)
+                        ensure_camera(screen in ("STAGE", "CALIBRATION", "SETTINGS"))
+                elif cmd == "set_camera":
+                    new_idx = max(0, int(msg.get("index", 0)))
+                    if new_idx != camera.camera_index:
+                        was_active = screen in ("STAGE", "CALIBRATION", "SETTINGS")
+                        camera.stop()
+                        camera = ThreadedCamera(camera_index=new_idx, width=CAM_W, height=CAM_H, fps=60)
+                        camera_error = None
+                        last_cam_seq = -1
+                        if was_active:
+                            ensure_camera(True)
+                        active_idx = camera.camera_index if camera.is_ready() else None
+                        available_cameras = probe_available_cameras(active_index=active_idx)
+                elif cmd == "refresh_cameras":
+                    active_idx = camera.camera_index if camera.is_ready() else None
+                    available_cameras = probe_available_cameras(active_index=active_idx)
                 elif cmd == "set_right_mode":
                     m = str(msg.get("mode", "CHORD")).upper()
                     if m in ("CHORD", "MELODY") and m != right_mode:
@@ -391,10 +412,23 @@ def run_worker():
                     cal_selected_cls = int(msg.get("cls", 1)) % len(SHAPE_CLASSES)
                     cal_recording = False
                     cal_status = f"Classe {SHAPE_CLASSES[cal_selected_cls]} selecionada."
+                elif cmd == "cal_orient":
+                    orient = str(msg.get("orient", "up")).lower()
+                    if orient in ("up", "down", "right", "left"):
+                        cal_orientation = orient
+                        cal_recording = False
+                        orient_labels = {
+                            "up": "CIMA (Maior)",
+                            "down": "BAIXO (Menor)",
+                            "right": "DIREITA (#)",
+                            "left": "ESQUERDA (b)",
+                        }
+                        cal_status = f"Orientacao {orient_labels[orient]} selecionada."
                 elif cmd == "cal_record":
                     cal_recording = True
                     cal_rec_count = 0
-                    cal_status = f"Mostre '{SHAPE_CLASSES[cal_selected_cls]}' para a camera..."
+                    orient_hint = "" if cal_selected_cls == 0 else f" ({cal_orientation.upper()})"
+                    cal_status = f"Mostre '{SHAPE_CLASSES[cal_selected_cls]}{orient_hint}' para a camera..."
                 elif cmd == "cal_train":
                     cal_recording = False
                     acc = classifier.retrain_from_user_samples()
@@ -455,6 +489,7 @@ def run_worker():
             ]
         calibration_dict = {
             "selected_cls": int(cal_selected_cls),
+            "selected_orient": cal_orientation,
             "recording": bool(cal_recording),
             "rec_count": int(cal_rec_count),
             "rec_target": int(cal_rec_target),
@@ -476,6 +511,8 @@ def run_worker():
             "cam_fps": round(float(cam_fps), 1),
             "camera_ready": bool(camera.is_ready()),
             "camera_error": camera_error,
+            "camera_index": int(camera.camera_index),
+            "available_cameras": available_cameras,
             "hands": hand_items,
             "right_mode": right_mode,
             "free_play": bool(free_play),
@@ -514,7 +551,7 @@ def run_worker():
             else:
                 keyboard.set_active_chord_tones(set())
 
-            if screen in ("STAGE", "CALIBRATION"):
+            if screen in ("STAGE", "CALIBRATION", "SETTINGS"):
                 ret, raw_frame, seq = camera.read_latest() if camera.is_ready() else (False, None, last_cam_seq)
                 if ret and raw_frame is not None and seq != last_cam_seq:
                     last_cam_seq = seq
@@ -528,13 +565,28 @@ def run_worker():
                     rgb_frame = cv2.cvtColor(norm_bgr, cv2.COLOR_BGR2RGB)
                     shm.publish_rgb(rgb_frame)
 
-                    hands, _ = tracker.process_frame(norm_bgr, target_w=CAM_W, target_h=CAM_H)
+                    if screen == "SETTINGS":
+                        hands = []
+                        right_hand = None
+                    else:
+                        hands, _ = tracker.process_frame(norm_bgr, target_w=CAM_W, target_h=CAM_H)
 
-                    if screen == "CALIBRATION":
+                    if screen == "SETTINGS":
+                        pass
+                    elif screen == "CALIBRATION":
                         right_hand = max(hands, key=lambda h_item: h_item.center[0]) if hands else None
+                        last_chord_det = chord_interp.update(right_hand) if right_hand is not None else None
                         if cal_recording and right_hand is not None:
                             classifier.record_user_sample(cal_selected_cls, right_hand.landmarks_norm)
                             cal_rec_count += 1
+                            if cal_selected_cls != 0 and last_chord_det is not None and last_chord_det.orientation != cal_orientation:
+                                orient_pt = {
+                                    "up": "CIMA (Maior)",
+                                    "down": "BAIXO (Menor)",
+                                    "right": "DIREITA (#)",
+                                    "left": "ESQUERDA (b)",
+                                }.get(cal_orientation, cal_orientation)
+                                cal_status = f"Gravando ({cal_rec_count}/{cal_rec_target}) - aponte a mao para {orient_pt}"
                             if cal_rec_count >= cal_rec_target:
                                 cal_recording = False
                                 cal_status = f"{cal_rec_target} amostras salvas p/ {SHAPE_CLASSES[cal_selected_cls]}. Clique TREINAR."

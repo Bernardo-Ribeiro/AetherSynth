@@ -162,15 +162,27 @@ pub struct TrainingTelemetry {
     pub completion_seq: u32,
 }
 
+fn default_orient() -> String {
+    "up".to_string()
+}
+
 #[derive(Debug, Clone, Default, Deserialize)]
 pub struct CalibrationTelemetry {
     pub selected_cls: usize,
+    #[serde(default = "default_orient")]
+    pub selected_orient: String,
     pub recording: bool,
     pub rec_count: usize,
     pub rec_target: usize,
     pub status: String,
     pub val_accuracy: f32,
     pub sample_counts: Vec<usize>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq)]
+pub struct CameraDeviceInfo {
+    pub index: usize,
+    pub name: String,
 }
 
 #[allow(dead_code)]
@@ -182,6 +194,10 @@ pub struct VisionStatePacket {
     pub camera_ready: bool,
     #[serde(default)]
     pub camera_error: Option<String>,
+    #[serde(default)]
+    pub camera_index: usize,
+    #[serde(default)]
+    pub available_cameras: Vec<CameraDeviceInfo>,
     #[serde(default)]
     pub hands: Vec<HandTelemetry>,
     #[serde(default)]
@@ -223,7 +239,9 @@ pub struct MirrorChordItem {
 #[derive(Debug, Clone, Serialize)]
 #[serde(tag = "cmd", rename_all = "snake_case")]
 pub enum VisionControlCmd {
-    SetScreen { screen: String }, // "MAIN_MENU" | "HOW_TO_PLAY" | "CALIBRATION" | "STAGE"
+    SetScreen { screen: String }, // "MAIN_MENU" | "HOW_TO_PLAY" | "CALIBRATION" | "SETTINGS" | "STAGE"
+    SetCamera { index: usize },
+    RefreshCameras,
     SetRightMode { mode: String }, // "CHORD" | "MELODY"
     SetFreePlay { enabled: bool },
     CycleScale,
@@ -234,6 +252,7 @@ pub enum VisionControlCmd {
     TrainingNext,
     TrainingStop,
     CalSelect { cls: usize },
+    CalOrient { orient: String },
     CalRecord,
     CalTrain,
     CalReset,

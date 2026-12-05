@@ -29,6 +29,7 @@ pub enum AppScreen {
     Profile,
     HowToPlay,
     Calibration,
+    Settings,
     Stage,
 }
 
@@ -38,6 +39,7 @@ impl AppScreen {
             AppScreen::MainMenu | AppScreen::Academy | AppScreen::Profile => "MAIN_MENU",
             AppScreen::HowToPlay => "HOW_TO_PLAY",
             AppScreen::Calibration => "CALIBRATION",
+            AppScreen::Settings => "SETTINGS",
             AppScreen::Stage => "STAGE",
         }
     }
@@ -99,9 +101,12 @@ pub enum AppAction {
     DismissReward,
     SetPlayerName(String),
     CalSelect(usize),
+    CalOrient(String),
     CalRecord,
     CalTrain,
     CalReset,
+    SetCamera(usize),
+    RefreshCameras,
     SetLiveInstrument(InstrumentId),
     SetChordInstrument(InstrumentId),
     SetWaveform(Waveform),
@@ -185,6 +190,9 @@ impl AetherSynthApp {
         };
         app.send_vision_cmd(&VisionControlCmd::SetScreen {
             screen: "MAIN_MENU".to_string(),
+        });
+        app.send_vision_cmd(&VisionControlCmd::SetCamera {
+            index: app.profile_store.profile.camera_index,
         });
         app
     }
@@ -319,8 +327,14 @@ impl AetherSynthApp {
                     self.send_vision_cmd(&VisionControlCmd::SetScreen {
                         screen: scr.as_worker_str().to_string(),
                     });
-                    if matches!(scr, AppScreen::MainMenu | AppScreen::Academy | AppScreen::Profile) {
+                    if matches!(
+                        scr,
+                        AppScreen::MainMenu | AppScreen::Academy | AppScreen::Profile | AppScreen::Settings
+                    ) {
                         let _ = self.handles.event_tx.send(EngineEvent::AllNotesOff);
+                    }
+                    if scr == AppScreen::Settings {
+                        self.send_vision_cmd(&VisionControlCmd::RefreshCameras);
                     }
                 }
                 AppAction::SetRightMode(mode) => {
@@ -371,6 +385,9 @@ impl AetherSynthApp {
                 AppAction::CalSelect(cls) => {
                     self.send_vision_cmd(&VisionControlCmd::CalSelect { cls });
                 }
+                AppAction::CalOrient(orient) => {
+                    self.send_vision_cmd(&VisionControlCmd::CalOrient { orient });
+                }
                 AppAction::CalRecord => {
                     self.send_vision_cmd(&VisionControlCmd::CalRecord);
                 }
@@ -386,6 +403,14 @@ impl AetherSynthApp {
                 }
                 AppAction::CalReset => {
                     self.send_vision_cmd(&VisionControlCmd::CalReset);
+                }
+                AppAction::SetCamera(index) => {
+                    self.profile_store.profile.camera_index = index;
+                    self.profile_store.save();
+                    self.send_vision_cmd(&VisionControlCmd::SetCamera { index });
+                }
+                AppAction::RefreshCameras => {
+                    self.send_vision_cmd(&VisionControlCmd::RefreshCameras);
                 }
                 AppAction::SetLiveInstrument(inst) => {
                     let _ = self
@@ -522,7 +547,10 @@ impl eframe::App for AetherSynthApp {
             self.last_screen_sync = Instant::now();
         }
 
-        if matches!(self.screen, AppScreen::Stage | AppScreen::Calibration) {
+        if matches!(
+            self.screen,
+            AppScreen::Stage | AppScreen::Calibration | AppScreen::Settings
+        ) {
             self.camera_feed.poll_and_upload(ctx);
         }
 
@@ -550,6 +578,12 @@ impl eframe::App for AetherSynthApp {
                     screens::how_to_play::draw_how_to_play(ui, &snap, &mut actions)
                 }
                 AppScreen::Calibration => screens::calibration::draw_calibration(
+                    ui,
+                    &snap,
+                    &self.camera_feed,
+                    &mut actions,
+                ),
+                AppScreen::Settings => screens::settings::draw_settings(
                     ui,
                     &snap,
                     &self.camera_feed,

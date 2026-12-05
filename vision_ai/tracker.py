@@ -4,7 +4,7 @@ import sys
 import threading
 import time
 from dataclasses import dataclass
-from typing import List, Optional, Tuple
+from typing import Dict, List, Optional, Tuple
 
 import cv2
 import mediapipe as mp
@@ -94,7 +94,7 @@ class ThreadedCamera:
             cand.release()
 
         if cap is None:
-            self._error = "Webcam nao encontrada (indice 0)."
+            self._error = f"Webcam nao encontrada (indice {self.camera_index})."
             return False
 
         if sys.platform != "darwin":
@@ -143,6 +143,56 @@ class ThreadedCamera:
             self.cap = None
         with self._lock:
             self._latest_frame = None
+
+
+def probe_available_cameras(
+    max_indices: int = 8,
+    active_index: Optional[int] = None,
+) -> List[Dict]:
+    """Lista webcams disponiveis sem interromper a camera atualmente aberta."""
+    devices: List[Dict] = []
+
+    if sys.platform.startswith("linux") and os.path.isdir("/sys/class/video4linux"):
+        entries = sorted(os.listdir("/sys/class/video4linux"))
+        for entry in entries:
+            if not entry.startswith("video"):
+                continue
+            suffix = entry[5:]
+            if not suffix.isdigit():
+                continue
+            idx = int(suffix)
+            name_path = os.path.join("/sys/class/video4linux", entry, "name")
+            name = f"Camera {idx}"
+            try:
+                with open(name_path, "r", encoding="utf-8", errors="ignore") as f:
+                    raw_name = f.read().strip()
+                    if raw_name:
+                        name = raw_name
+            except OSError:
+                pass
+
+            if active_index is not None and idx == active_index:
+                devices.append({"index": idx, "name": name})
+                continue
+
+            cap = cv2.VideoCapture(idx, cv2.CAP_V4L2)
+            if cap.isOpened():
+                devices.append({"index": idx, "name": name})
+            cap.release()
+        return devices
+
+    backend = cv2.CAP_AVFOUNDATION if sys.platform == "darwin" else (
+        cv2.CAP_DSHOW if sys.platform == "win32" else cv2.CAP_ANY
+    )
+    for idx in range(max_indices):
+        if active_index is not None and idx == active_index:
+            devices.append({"index": idx, "name": f"Camera {idx}"})
+            continue
+        cap = cv2.VideoCapture(idx, backend)
+        if cap.isOpened():
+            devices.append({"index": idx, "name": f"Camera {idx}"})
+        cap.release()
+    return devices
 
 
 def hand_openness(landmarks: List[Tuple[float, float, float]]) -> float:

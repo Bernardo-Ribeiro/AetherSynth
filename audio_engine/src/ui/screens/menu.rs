@@ -244,16 +244,17 @@ pub fn draw_main_menu(ui: &mut Ui, snap: &UiSnapshot, actions: &mut Vec<AppActio
 
             ui.add_space(16.0);
 
-            let items: [(&str, &str, &str, Color32, bool); 6] = [
+            let items: [(&str, &str, &str, Color32, bool); 7] = [
                 ("001", "JOGAR // PALCO LIVRE", "TOCAR E GRAVAR", CYAN, true),
                 ("002", "ACADEMIA", "LICOES E MUSICAS", AMBER, false),
                 ("003", "CALIBRAR IA", "AJUSTE DE MAO", EMERALD, false),
                 ("004", "PERFIL", "XP E PLACAR", INDIGO, false),
                 ("005", "COMO JOGAR", "GUIA RAPIDO", CYAN_BRIGHT, false),
-                ("006", "SAIR", "FECHAR APP", CORAL_RED, false),
+                ("006", "CONFIGURACOES", "CAMERA E SISTEMA", CYAN, false),
+                ("007", "SAIR", "FECHAR APP", CORAL_RED, false),
             ];
 
-            let btn_h = ((right_rect.height() - 96.0) / 6.0).clamp(42.0, 56.0);
+            let btn_h = ((right_rect.height() - 102.0) / 7.0).clamp(38.0, 52.0);
             for (idx_str, label, sub, accent, is_primary) in items {
                 if game_menu_row(ui, idx_str, label, sub, accent, is_primary, Vec2::new(right_w, btn_h)) {
                     match idx_str {
@@ -265,7 +266,8 @@ pub fn draw_main_menu(ui: &mut Ui, snap: &UiSnapshot, actions: &mut Vec<AppActio
                         "003" => actions.push(AppAction::SetScreen(AppScreen::Calibration)),
                         "004" => actions.push(AppAction::SetScreen(AppScreen::Profile)),
                         "005" => actions.push(AppAction::SetScreen(AppScreen::HowToPlay)),
-                        "006" => actions.push(AppAction::Quit),
+                        "006" => actions.push(AppAction::SetScreen(AppScreen::Settings)),
+                        "007" => actions.push(AppAction::Quit),
                         _ => {}
                     }
                 }

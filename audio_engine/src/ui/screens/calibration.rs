@@ -83,6 +83,27 @@ pub fn draw_calibration(
         paint_hand_skeleton(ui.painter(), cam_rect, &hand.landmarks, col);
     }
 
+    // Live AI detection badge on top-left of camera preview
+    if let Some(det) = &snap.vision.chord_det {
+        let det_bar = Rect::from_min_size(
+            Pos2::new(cam_rect.min.x + 16.0, cam_rect.min.y + 14.0),
+            Vec2::new(260.0_f32.min(cam_rect.width() - 32.0), 30.0),
+        );
+        let det_col = if det.is_minor { AMBER } else { EMERALD };
+        paint_hud_panel(ui.painter(), det_bar, BG_HUD_OVERLAY, det_col, 7.0, false);
+        ui.painter().text(
+            Pos2::new(det_bar.min.x + 12.0, det_bar.center().y),
+            Align2::LEFT_CENTER,
+            format!(
+                "DETECTADO: {} ({:.0}%)",
+                det.short_label,
+                det.confidence * 100.0
+            ),
+            FontId::monospace(11.0),
+            det_col,
+        );
+    }
+
     // Recording banner over bottom of camera
     let status_bar = Rect::from_min_size(
         Pos2::new(cam_rect.min.x + 16.0, cam_rect.max.y - 46.0),
@@ -124,6 +145,24 @@ pub fn draw_calibration(
             ui.add_space(6.0);
 
             let sel = cal.selected_cls.min(7);
+            let orient = if sel == 0 {
+                "up"
+            } else {
+                match cal.selected_orient.as_str() {
+                    "down" | "right" | "left" => cal.selected_orient.as_str(),
+                    _ => "up",
+                }
+            };
+            let orient_tag = if sel == 0 {
+                "NEUTRO"
+            } else {
+                match orient {
+                    "down" => "MENOR (BAIXO)",
+                    "right" => "# (DIREITA)",
+                    "left" => "b (ESQUERDA)",
+                    _ => "MAIOR (CIMA)",
+                }
+            };
             let (prev_r, _) =
                 ui.allocate_exact_size(Vec2::new(ui.available_width(), 92.0), Sense::hover());
             paint_hud_panel(ui.painter(), prev_r, BG_HUD_SURFACE, CYAN, 8.0, false);
@@ -132,7 +171,7 @@ pub fn draw_calibration(
                 Pos2::new(prev_r.min.x + 48.0, prev_r.center().y),
                 34.0,
                 sel,
-                "up",
+                orient,
                 CYAN,
                 cal.recording,
             );
@@ -147,8 +186,8 @@ pub fn draw_calibration(
             ui.painter().text(
                 Pos2::new(prev_r.min.x + 96.0, prev_r.center().y + 12.0),
                 Align2::LEFT_CENTER,
-                format!("SAMPLES: {}", count),
-                FontId::monospace(10.5),
+                format!("{}  //  SAMPLES: {}", orient_tag, count),
+                FontId::monospace(10.0),
                 TEXT_MUTED,
             );
 
@@ -188,7 +227,40 @@ pub fn draw_calibration(
                 });
             }
 
-            ui.add_space(14.0);
+            ui.add_space(8.0);
+            let orients = [
+                ("up", "CIMA (M)"),
+                ("down", "BAIXO (m)"),
+                ("right", "DIR (#)"),
+                ("left", "ESQ (b)"),
+            ];
+            let ow = (ui.available_width() - sp * 3.0) * 0.25;
+            ui.horizontal(|ui| {
+                for (o_key, o_lbl) in orients {
+                    let active = sel > 0 && orient == o_key;
+                    let accent = if o_key == "down" { AMBER } else { CYAN };
+                    if hud_button(
+                        ui,
+                        &format!("cal_orient_{}", o_key),
+                        o_lbl,
+                        Vec2::new(ow, 28.0),
+                        accent,
+                        active,
+                        if active {
+                            ButtonVariant::Primary
+                        } else {
+                            ButtonVariant::Tactical
+                        },
+                        BtnIcon::None,
+                    )
+                    .clicked()
+                    {
+                        actions.push(AppAction::CalOrient(o_key.to_string()));
+                    }
+                }
+            });
+
+            ui.add_space(10.0);
 
             // Segmented recording progress bar
             let target = cal.rec_target.max(1);

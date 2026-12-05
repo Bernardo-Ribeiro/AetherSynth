@@ -49,11 +49,27 @@ fn build_low_latency_stream(
     default_config: &cpal::SupportedStreamConfig,
     processor: AudioProcessor,
 ) -> Result<(cpal::Stream, String), Box<dyn std::error::Error>> {
-    let err_fn = |err| eprintln!("Erro no stream de audio: {}", err);
+    let err_count = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let err_fn = {
+        let err_count = Arc::clone(&err_count);
+        move |err| {
+            let n = err_count.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            if n < 3 || n.is_multiple_of(200) {
+                eprintln!("Erro no stream de audio (#{}): {}", n + 1, err);
+            }
+        }
+    };
     let sample_format = default_config.sample_format();
     let channels = default_config.channels() as usize;
     let base_config = default_config.config();
 
+    #[cfg(target_os = "linux")]
+    let candidate_buffers = [
+        ("Default", cpal::BufferSize::Default),
+        ("Fixed(1024)", cpal::BufferSize::Fixed(1024)),
+        ("Fixed(512)", cpal::BufferSize::Fixed(512)),
+    ];
+    #[cfg(not(target_os = "linux"))]
     let candidate_buffers = [
         ("Fixed(256)", cpal::BufferSize::Fixed(256)),
         ("Fixed(512)", cpal::BufferSize::Fixed(512)),
@@ -66,25 +82,26 @@ fn build_low_latency_stream(
         let mut cfg = base_config.clone();
         cfg.buffer_size = buf_size;
 
+        let err_fn_clone = err_fn.clone();
         if label == "Default" {
             let mut proc = proc_opt.take().ok_or("processador de audio indisponivel")?;
             let stream = match sample_format {
                 cpal::SampleFormat::F32 => device.build_output_stream(
                     &cfg,
                     move |data: &mut [f32], _| proc.render_f32(data, channels),
-                    err_fn,
+                    err_fn_clone,
                     None,
                 )?,
                 cpal::SampleFormat::I16 => device.build_output_stream(
                     &cfg,
                     move |data: &mut [i16], _| proc.render_i16(data, channels),
-                    err_fn,
+                    err_fn_clone,
                     None,
                 )?,
                 cpal::SampleFormat::U16 => device.build_output_stream(
                     &cfg,
                     move |data: &mut [u16], _| proc.render_u16(data, channels),
-                    err_fn,
+                    err_fn_clone,
                     None,
                 )?,
                 other => return Err(format!("Formato de audio nao suportado: {:?}", other).into()),
@@ -105,7 +122,7 @@ fn build_low_latency_stream(
                             }
                         }
                     },
-                    err_fn,
+                    err_fn_clone,
                     None,
                 ),
                 cpal::SampleFormat::I16 => device.build_output_stream(
@@ -117,7 +134,7 @@ fn build_low_latency_stream(
                             }
                         }
                     },
-                    err_fn,
+                    err_fn_clone,
                     None,
                 ),
                 cpal::SampleFormat::U16 => device.build_output_stream(
@@ -129,7 +146,7 @@ fn build_low_latency_stream(
                             }
                         }
                     },
-                    err_fn,
+                    err_fn_clone,
                     None,
                 ),
                 other => return Err(format!("Formato de audio nao suportado: {:?}", other).into()),

@@ -98,6 +98,8 @@ pub struct PlayerProfile {
     pub achievements: Vec<AchievementId>,
     pub records: HashMap<String, SongRecord>,
     pub leaderboard: Vec<LeaderboardEntry>,
+    #[serde(default)]
+    pub camera_index: usize,
 }
 
 impl Default for PlayerProfile {
@@ -111,6 +113,7 @@ impl Default for PlayerProfile {
             achievements: Vec::new(),
             records: HashMap::new(),
             leaderboard: Vec::new(),
+            camera_index: 0,
         }
     }
 }
